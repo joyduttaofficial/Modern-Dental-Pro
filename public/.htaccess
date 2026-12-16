@@ -1,0 +1,19 @@
+# Agent-readiness rules for Modern Dental Pro (LiteSpeed/Apache)
+<IfModule mod_mime.c>
+  AddType text/markdown;charset=utf-8 .md
+  AddType text/plain;charset=utf-8 .txt
+</IfModule>
+
+RewriteEngine On
+
+# Serve the Markdown version of the homepage to clients that ask for it
+RewriteCond %{HTTP:Accept} text/markdown [NC]
+RewriteRule ^(index\.html)?$ /index.md [L,E=MDNEG:1]
+
+<IfModule mod_headers.c>
+  # Advertise llms.txt and the Markdown alternate on the homepage
+  <If "%{REQUEST_URI} =~ m#^/(index\.(html|md))?$#">
+    Header set Link "</llms.txt>; rel=\"describedby\"; type=\"text/plain\", </index.md>; rel=\"alternate\"; type=\"text/markdown\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\""
+    Header merge Vary "Accept"
+  </If>
+</IfModule>

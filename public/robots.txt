@@ -1,0 +1,7 @@
+# Modern Dental Pro – crawl policy
+# Content signals: search=yes (index and link), ai-input=yes (use in AI answers), ai-train=no (do not train models)
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+
+Sitemap: https://dental.moderninnovix.com/sitemap.xml

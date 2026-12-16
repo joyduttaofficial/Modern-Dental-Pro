@@ -1,0 +1,19 @@
+# Modern Dental Pro
+
+> Bengali and English dental practice management software for dentists and dental clinics in Bangladesh, built by Modern Innovix. It keeps patients, appointments, treatments, prescriptions, billing and staff roles in one web app.
+
+The app itself is behind a sign-in; the pages below describe it.
+
+Contact: moderninnovix@gmail.com, +880 1753-503305 (Modern Innovix, Jashore, Bangladesh).
+
+## Pages
+
+- [Home (Markdown)](https://dental.moderninnovix.com/index.md): what Modern Dental Pro does and who it is for
+- [About](https://dental.moderninnovix.com/about/): the product and the company behind it
+- [Contact](https://dental.moderninnovix.com/contact/): how to reach Modern Innovix
+- [Terms of Service](https://dental.moderninnovix.com/terms/)
+- [Privacy Policy](https://dental.moderninnovix.com/privacy/)
+
+## Optional
+
+- [Modern Innovix](https://moderninnovix.com/): the company's main website

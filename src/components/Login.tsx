@@ -166,7 +166,7 @@ export const Login: React.FC = () => {
           />
         </div>
 
-        <h2 id="login-heading" className="mt-4 flex justify-center">
+        <h1 id="login-heading" className="mt-4 flex justify-center">
           <BrandTitle
             size="lg"
             showSubtitle={false}
@@ -174,7 +174,7 @@ export const Login: React.FC = () => {
             logoColor={clinicSettings?.logoColor}
             language={language}
           />
-        </h2>
+        </h1>
 
         <p className="mt-2 text-center text-xs font-black uppercase tracking-widest text-teal-800">
           {isStaffPortal
