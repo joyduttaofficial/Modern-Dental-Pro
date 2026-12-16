@@ -14,6 +14,11 @@ Contact: moderninnovix@gmail.com, +880 1753-503305 (Modern Innovix, Jashore, Ban
 - [Terms of Service](https://dental.moderninnovix.com/terms/)
 - [Privacy Policy](https://dental.moderninnovix.com/privacy/)
 
+## For AI agents
+
+- MCP server (read-only, no sign-in): https://dental.moderninnovix.com/mcp
+- [MCP Server Card](https://dental.moderninnovix.com/.well-known/mcp/server-card.json)
+
 ## Optional
 
 - [Modern Innovix](https://moderninnovix.com/): the company's main website

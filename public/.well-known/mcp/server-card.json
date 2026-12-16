@@ -1,0 +1,33 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
+  "version": "1.0",
+  "protocolVersion": "2025-06-18",
+  "name": "modern-dental-pro",
+  "title": "Modern Dental Pro",
+  "description": "Read-only public information about Modern Dental Pro, Bengali and English dental practice management software for Bangladesh by Modern Innovix.",
+  "serverInfo": {
+    "name": "modern-dental-pro",
+    "title": "Modern Dental Pro",
+    "version": "1.0.0"
+  },
+  "iconUrl": "https://dental.moderninnovix.com/favicon.svg",
+  "documentationUrl": "https://dental.moderninnovix.com/llms.txt",
+  "websiteUrl": "https://dental.moderninnovix.com/",
+  "endpoint": "https://dental.moderninnovix.com/mcp",
+  "transport": {
+    "type": "streamable-http",
+    "endpoint": "https://dental.moderninnovix.com/mcp"
+  },
+  "remotes": [
+    { "type": "streamable-http", "url": "https://dental.moderninnovix.com/mcp" }
+  ],
+  "capabilities": {
+    "tools": { "listChanged": false }
+  },
+  "authentication": { "required": false },
+  "tools": [
+    { "name": "get_product_info", "title": "Product information", "description": "Describe Modern Dental Pro: what it is, who it is for, its features and supported languages." },
+    { "name": "get_contact_info", "title": "Contact details", "description": "Contact details for Modern Innovix: email, phone, WhatsApp, location and social profiles." },
+    { "name": "get_page", "title": "Read a site page", "description": "Read a public page of the Modern Dental Pro website (home, llms, about, contact, terms, privacy)." }
+  ]
+}
