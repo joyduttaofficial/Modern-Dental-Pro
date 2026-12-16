@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile containing roles and permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "password": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "role": { "type": "string" },
+        "designation": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "mustChangePassword": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "lastLoginAt": { "type": "string" },
+        "permissions": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "name", "email", "role", "permissions", "createdAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Patient register",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "age": { "type": "number" },
+        "gender": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "medicalHistory": { "type": "array" },
+        "bloodGroup": { "type": "string" },
+        "registeredAt": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" }
+      },
+      "required": ["name", "age", "gender", "phone", "registeredAt", "createdBy"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled appointment records",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "patientPhone": { "type": "string" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "purpose": { "type": "string" },
+        "status": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["patientId", "patientName", "patientPhone", "date", "time", "purpose", "status"]
+    },
+    "Treatment": {
+      "title": "Treatment",
+      "description": "Clinical treatments performed or planned",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "treatmentName": { "type": "string" },
+        "toothNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "cost": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "date": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "performedByName": { "type": "string" }
+      },
+      "required": ["patientId", "patientName", "treatmentName", "cost", "paidAmount", "status", "date", "performedBy"]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Prescription details for clinical sessions",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "patientAge": { "type": "number" },
+        "patientGender": { "type": "string" },
+        "date": { "type": "string" },
+        "symptoms": { "type": "string" },
+        "diagnosis": { "type": "string" },
+        "medicines": { "type": "array" },
+        "advices": { "type": "string" },
+        "notes": { "type": "string" },
+        "doctorName": { "type": "string" }
+      },
+      "required": ["patientId", "patientName", "patientAge", "patientGender", "date", "medicines"]
+    },
+    "ClinicSettings": {
+      "title": "ClinicSettings",
+      "description": "Clinic general settings and doctor presets",
+      "type": "object",
+      "properties": {
+        "doctorName": { "type": "string" },
+        "doctorDegree": { "type": "string" },
+        "doctorSpeciality": { "type": "string" },
+        "doctorReg": { "type": "string" },
+        "clinicName": { "type": "string" },
+        "clinicAddress": { "type": "string" },
+        "clinicPhone": { "type": "string" },
+        "doctorSignature": { "type": "string" },
+        "drugCategories": { "type": "array" },
+        "presetSymptoms": { "type": "array" },
+        "presetDiagnosis": { "type": "array" },
+        "presetMedicines": { "type": "array" },
+        "presetAdvices": { "type": "array" },
+        "expenseCategories": { "type": "array" }
+      },
+      "required": ["doctorName", "clinicName"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial income and expense tracking records",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string" },
+        "date": { "type": "string" },
+        "description": { "type": "string" },
+        "relatedId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["type", "amount", "category", "date", "recordedBy"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Registered credentials of doctors and assistants"
+    },
+    "patients/{patientId}": {
+      "schema": "Patient",
+      "description": "Patients records"
+    },
+    "appointments/{appointmentId}": {
+      "schema": "Appointment",
+      "description": "Appointments entries"
+    },
+    "treatments/{treatmentId}": {
+      "schema": "Treatment",
+      "description": "Treatments records"
+    },
+    "prescriptions/{prescriptionId}": {
+      "schema": "Prescription",
+      "description": "Prescriptions archives"
+    },
+    "settings/{settingId}": {
+      "schema": "ClinicSettings",
+      "description": "Clinic general and clinical presets"
+    },
+    "transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Financial income and expense log"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Users Collection (profiles & credentials)
+    match /users/{userId} {
+      allow read, write: if true;
+    }
+
+    // Patients Collection
+    match /patients/{patientId} {
+      allow read, write: if true;
+    }
+
+    // Appointments Collection
+    match /appointments/{appointmentId} {
+      allow read, write: if true;
+    }
+
+    // Treatments Collection
+    match /treatments/{treatmentId} {
+      allow read, write: if true;
+    }
+
+    // Prescriptions Collection
+    match /prescriptions/{prescriptionId} {
+      allow read, write: if true;
+    }
+
+    // Settings Collection
+    match /settings/{settingId} {
+      allow read, write: if true;
+    }
+
+    // Transactions Collection
+    match /transactions/{transactionId} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Modern Dental Pro",
+  "description": "A comprehensive Bengali and English Dental Practice Management system for Bangladeshi dentists to manage patients, treatments, appointments, prescriptions, and custom roles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

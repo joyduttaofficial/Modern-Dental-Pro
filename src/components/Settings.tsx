@@ -1,0 +1,1527 @@
+import React, { useState, useEffect } from 'react';
+import { useApp } from '../context/AppContext';
+import { PresetMedicine } from '../types';
+import { BrandLogo } from './BrandLogo';
+import { 
+  Settings2, 
+  User, 
+  MapPin, 
+  Clock, 
+  Pill, 
+  ListPlus, 
+  Activity, 
+  Trash2, 
+  Plus, 
+  Save, 
+  Tag, 
+  Clipboard,
+  PhoneCall,
+  CheckSquare,
+  Sparkles,
+  Palette,
+  Heart,
+  Smile,
+  ShieldCheck,
+  Hospital,
+  BriefcaseMedical,
+  FileText,
+  Database,
+  Download,
+  FileSpreadsheet,
+  FileJson,
+  ShieldAlert,
+  Calendar
+} from 'lucide-react';
+
+export const Settings: React.FC = () => {
+  const { 
+    clinicSettings, 
+    updateClinicSettings, 
+    language, 
+    t, 
+    currentUser,
+    patients,
+    transactions,
+    appointments,
+    treatments,
+    prescriptions
+  } = useApp();
+
+  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'branding' | 'prescriptionStyle' | 'presets' | 'medicines' | 'backup'>('profile');
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Form State - Doctor & Clinic
+  const [doctorName, setDoctorName] = useState('');
+  const [doctorDegree, setDoctorDegree] = useState('');
+  const [doctorSpeciality, setDoctorSpeciality] = useState('');
+  const [doctorReg, setDoctorReg] = useState('');
+  const [clinicName, setClinicName] = useState('');
+  const [clinicAddress, setClinicAddress] = useState('');
+  const [clinicPhone, setClinicPhone] = useState('');
+  const [doctorSignature, setDoctorSignature] = useState('');
+  const [defaultVisitFee, setDefaultVisitFee] = useState(500);
+
+  // Form State - Software Branding
+  const [softwareName, setSoftwareName] = useState('');
+  const [softwareSubtitle, setSoftwareSubtitle] = useState('');
+  const [softwareLogoType, setSoftwareLogoType] = useState('Stethoscope');
+  const [logoColor, setLogoColor] = useState('blue');
+  const [loginTitleBn, setLoginTitleBn] = useState('');
+  const [loginTitleEn, setLoginTitleEn] = useState('');
+  const [loginSubtitleBn, setLoginSubtitleBn] = useState('');
+  const [loginSubtitleEn, setLoginSubtitleEn] = useState('');
+
+  // Form State - Prescription Styling
+  const [prescriptionThemeColor, setPrescriptionThemeColor] = useState('emerald');
+  const [prescriptionFooterBn, setPrescriptionFooterBn] = useState('');
+  const [prescriptionFooterEn, setPrescriptionFooterEn] = useState('');
+
+  // Add Preset Field States
+  const [newSymptom, setNewSymptom] = useState('');
+  const [newDiagnosis, setNewDiagnosis] = useState('');
+  const [newAdvice, setNewAdvice] = useState('');
+  const [newCategory, setNewCategory] = useState('');
+
+  // Add Preset Medicine States
+  const [newMedName, setNewMedName] = useState('');
+  const [newMedDosage, setNewMedDosage] = useState('1+0+1');
+  const [newMedDuration, setNewMedDuration] = useState('5 days');
+  const [newMedInstructions, setNewMedInstructions] = useState('After meal');
+  const [newMedCategory, setNewMedCategory] = useState('');
+
+  const isDoctor = currentUser?.role === 'admin' ||
+                   (currentUser?.permissions?.canManageSettings ?? (currentUser?.role === 'doctor'));
+
+  // Sync state with clinicSettings when it loads or changes
+  useEffect(() => {
+    if (clinicSettings) {
+      setDoctorName(clinicSettings.doctorName || '');
+      setDoctorDegree(clinicSettings.doctorDegree || '');
+      setDoctorSpeciality(clinicSettings.doctorSpeciality || '');
+      setDoctorReg(clinicSettings.doctorReg || '');
+      setClinicName(clinicSettings.clinicName || '');
+      setClinicAddress(clinicSettings.clinicAddress || '');
+      setClinicPhone(clinicSettings.clinicPhone || '');
+      setDoctorSignature(clinicSettings.doctorSignature || '');
+      setDefaultVisitFee(clinicSettings.defaultVisitFee !== undefined ? clinicSettings.defaultVisitFee : 500);
+
+      setSoftwareName(clinicSettings.softwareName || 'ডেন্টাল ম্যানেজার PRO');
+      setSoftwareSubtitle(clinicSettings.softwareSubtitle || 'Dental Care Hub');
+      setSoftwareLogoType(clinicSettings.softwareLogoType || 'Stethoscope');
+      setLogoColor(clinicSettings.logoColor || 'blue');
+      setLoginTitleBn(clinicSettings.loginTitleBn || 'ডেন্টাল ক্লিনিক লগইন পোর্টাল');
+      setLoginTitleEn(clinicSettings.loginTitleEn || 'Dental Practice Login Portal');
+      setLoginSubtitleBn(clinicSettings.loginSubtitleBn || 'ডিজিটাল পেশেন্ট ও প্রেসক্রিপশন ম্যানেজমেন্ট সিস্টেম');
+      setLoginSubtitleEn(clinicSettings.loginSubtitleEn || 'Digital Patient, Prescription & Staff Assistant Hub');
+
+      setPrescriptionThemeColor(clinicSettings.prescriptionThemeColor || 'emerald');
+      setPrescriptionFooterBn(clinicSettings.prescriptionFooterBn || 'পুনরায় আসার সময় এই প্রেসক্রিপশনটি সাথে নিয়ে আসবেন। যেকোনো সমস্যায় যোগাযোগ করুন।');
+      setPrescriptionFooterEn(clinicSettings.prescriptionFooterEn || 'Please bring this prescription on your next visit. In case of emergency, contact doctor.');
+    }
+  }, [clinicSettings]);
+
+  const showSuccess = (msg: string) => {
+    setSuccessMsg(msg);
+    setTimeout(() => setSuccessMsg(null), 3500);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!doctorName || !clinicName) {
+      alert(language === 'bn' ? 'ডক্টরের নাম ও ক্লিনিকের নাম আবশ্যিক!' : 'Doctor and Clinic name are required!');
+      return;
+    }
+
+    try {
+      await updateClinicSettings({
+        doctorName,
+        doctorDegree,
+        doctorSpeciality,
+        doctorReg,
+        clinicName,
+        clinicAddress,
+        clinicPhone,
+        doctorSignature,
+        defaultVisitFee: Number(defaultVisitFee)
+      });
+      showSuccess(language === 'bn' ? 'ডক্টর ও চেম্বার প্রোফাইল সফলভাবে আপডেট করা হয়েছে!' : 'Doctor and chamber settings updated successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(t('error'));
+    }
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!softwareName) {
+      alert(language === 'bn' ? 'সফটওয়্যার নাম আবশ্যিক!' : 'Software name is required!');
+      return;
+    }
+
+    try {
+      await updateClinicSettings({
+        softwareName,
+        softwareSubtitle,
+        softwareLogoType,
+        logoColor,
+        loginTitleBn,
+        loginTitleEn,
+        loginSubtitleBn,
+        loginSubtitleEn
+      });
+      showSuccess(language === 'bn' ? 'সফটওয়্যার লোগো ও ব্র্যান্ডিং সেটিংস আপডেট করা হয়েছে!' : 'Software branding settings updated successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(t('error'));
+    }
+  };
+
+  const handleSavePrescriptionStyle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await updateClinicSettings({
+        prescriptionThemeColor,
+        prescriptionFooterBn,
+        prescriptionFooterEn
+      });
+      showSuccess(language === 'bn' ? 'প্রেসক্রিপশন ডিজাইন ও কালার থিম আপডেট করা হয়েছে!' : 'Prescription theme and footer successfully updated!');
+    } catch (err) {
+      console.error(err);
+      alert(t('error'));
+    }
+  };
+
+  // Add Item Helpers
+  const handleAddSymptom = async () => {
+    if (!newSymptom.trim()) return;
+    const updated = [...(clinicSettings?.presetSymptoms || []), newSymptom.trim()];
+    await updateClinicSettings({ presetSymptoms: updated });
+    setNewSymptom('');
+    showSuccess(language === 'bn' ? 'লক্ষণ প্রিসেট যোগ করা হয়েছে!' : 'Symptom preset added!');
+  };
+
+  const handleAddDiagnosis = async () => {
+    if (!newDiagnosis.trim()) return;
+    const updated = [...(clinicSettings?.presetDiagnosis || []), newDiagnosis.trim()];
+    await updateClinicSettings({ presetDiagnosis: updated });
+    setNewDiagnosis('');
+    showSuccess(language === 'bn' ? 'রোগ নির্ণয় প্রিসেট যোগ করা হয়েছে!' : 'Diagnosis preset added!');
+  };
+
+  const handleAddAdvice = async () => {
+    if (!newAdvice.trim()) return;
+    const updated = [...(clinicSettings?.presetAdvices || []), newAdvice.trim()];
+    await updateClinicSettings({ presetAdvices: updated });
+    setNewAdvice('');
+    showSuccess(language === 'bn' ? 'উপদেশ প্রিসেট যোগ করা হয়েছে!' : 'Advice preset added!');
+  };
+
+  const handleAddCategory = async () => {
+    if (!newCategory.trim()) return;
+    const updated = [...(clinicSettings?.drugCategories || []), newCategory.trim()];
+    await updateClinicSettings({ drugCategories: updated });
+    setNewCategory('');
+    showSuccess(language === 'bn' ? 'ওষুধের ক্যাটাগরি যোগ করা হয়েছে!' : 'Drug category added!');
+  };
+
+  const handleAddPresetMedicine = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMedName.trim()) {
+      alert(language === 'bn' ? 'ওষুধের নাম লিখুন!' : 'Please enter medicine name!');
+      return;
+    }
+
+    const newItem: PresetMedicine = {
+      name: newMedName.trim(),
+      dosage: newMedDosage,
+      duration: newMedDuration,
+      instructions: newMedInstructions,
+      category: newMedCategory || (clinicSettings?.drugCategories?.[0] || 'Uncategorized')
+    };
+
+    const updated = [...(clinicSettings?.presetMedicines || []), newItem];
+    await updateClinicSettings({ presetMedicines: updated });
+    
+    setNewMedName('');
+    setNewMedDosage('1+0+1');
+    setNewMedDuration('5 days');
+    setNewMedInstructions('After meal');
+    showSuccess(language === 'bn' ? 'প্রিসেট ওষুধটি সংরক্ষণ করা হয়েছে!' : 'Preset medicine saved successfully!');
+  };
+
+  // Delete Helpers
+  const handleDeleteSymptom = async (idx: number) => {
+    const updated = (clinicSettings?.presetSymptoms || []).filter((_, i) => i !== idx);
+    await updateClinicSettings({ presetSymptoms: updated });
+  };
+
+  const handleDeleteDiagnosis = async (idx: number) => {
+    const updated = (clinicSettings?.presetDiagnosis || []).filter((_, i) => i !== idx);
+    await updateClinicSettings({ presetDiagnosis: updated });
+  };
+
+  const handleDeleteAdvice = async (idx: number) => {
+    const updated = (clinicSettings?.presetAdvices || []).filter((_, i) => i !== idx);
+    await updateClinicSettings({ presetAdvices: updated });
+  };
+
+  const handleDeleteCategory = async (idx: number) => {
+    const updated = (clinicSettings?.drugCategories || []).filter((_, i) => i !== idx);
+    await updateClinicSettings({ drugCategories: updated });
+  };
+
+  const handleDeletePresetMedicine = async (idx: number) => {
+    const updated = (clinicSettings?.presetMedicines || []).filter((_, i) => i !== idx);
+    await updateClinicSettings({ presetMedicines: updated });
+  };
+
+  // Icon Preview helper
+  const getLogoIconComponent = (iconName: string) => {
+    switch (iconName) {
+      case 'ModernPro': return <BrandLogo className="w-8 h-8" />;
+      case 'Heart': return <Heart className="w-5 h-5 text-white" />;
+      case 'Activity': return <Activity className="w-5 h-5 text-white" />;
+      case 'Pill': return <Pill className="w-5 h-5 text-white" />;
+      case 'Shield': return <ShieldCheck className="w-5 h-5 text-white" />;
+      case 'Smile': return <Smile className="w-5 h-5 text-white" />;
+      case 'Hospital': return <Hospital className="w-5 h-5 text-white" />;
+      case 'BriefcaseMedical': return <BriefcaseMedical className="w-5 h-5 text-white" />;
+      case 'Stethoscope':
+      default:
+        return <Settings2 className="w-5 h-5 text-white" />;
+    }
+  };
+
+  // Color background helper
+  const getLogoBgClass = (color: string) => {
+    switch (color) {
+      case 'indigo': return 'bg-indigo-600';
+      case 'emerald': return 'bg-emerald-600';
+      case 'rose': return 'bg-rose-600';
+      case 'purple': return 'bg-purple-600';
+      case 'amber': return 'bg-amber-600';
+      case 'violet': return 'bg-violet-600';
+      case 'teal': return 'bg-teal-600';
+      case 'blue':
+      default:
+        return 'bg-blue-600';
+    }
+  };
+
+  const getPrescriptionThemeDetails = (color: string) => {
+    switch (color) {
+      case 'blue': return { border: 'border-blue-600', text: 'text-blue-800', light: 'bg-blue-50' };
+      case 'indigo': return { border: 'border-indigo-600', text: 'text-indigo-800', light: 'bg-indigo-50' };
+      case 'violet': return { border: 'border-violet-600', text: 'text-violet-800', light: 'bg-violet-50' };
+      case 'slate': return { border: 'border-slate-600', text: 'text-slate-800', light: 'bg-slate-50' };
+      case 'rose': return { border: 'border-rose-600', text: 'text-rose-800', light: 'bg-rose-50' };
+      case 'teal': return { border: 'border-teal-600', text: 'text-teal-800', light: 'bg-teal-50' };
+      case 'purple': return { border: 'border-purple-600', text: 'text-purple-800', light: 'bg-purple-50' };
+      case 'emerald':
+      default:
+        return { border: 'border-emerald-600', text: 'text-emerald-800', light: 'bg-emerald-50' };
+    }
+  };
+
+  // CSV escaping helper
+  const escapeCSV = (val: any): string => {
+    if (val === undefined || val === null) return '';
+    let str = String(val);
+    str = str.replace(/"/g, '""');
+    if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+      return `"${str}"`;
+    }
+    return str;
+  };
+
+  // Browser download trigger helper
+  const downloadFile = (content: string, fileName: string, contentType: string) => {
+    const blob = new Blob([content], { type: contentType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Patients Export
+  const exportPatientsCSV = () => {
+    try {
+      const headers = ['Patient ID', 'Name', 'Age', 'Gender', 'Phone', 'Address', 'Blood Group', 'Medical History', 'Registered At'];
+      const rows = patients.map(p => [
+        p.id || '',
+        p.name || '',
+        p.age || '',
+        p.gender || '',
+        p.phone || '',
+        p.address || '',
+        p.bloodGroup || '',
+        (p.medicalHistory || []).join('; '),
+        p.registeredAt || ''
+      ]);
+
+      const csvContent = [headers.join(','), ...rows.map(r => r.map(escapeCSV).join(','))].join('\n');
+      downloadFile(csvContent, `dental_patients_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8;');
+      showSuccess(language === 'bn' ? 'রোগীদের তালিকা CSV ফাইলটি ডাউনলোড হয়েছে!' : 'Patients list downloaded as CSV successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+    }
+  };
+
+  const exportPatientsJSON = () => {
+    try {
+      const jsonContent = JSON.stringify(patients, null, 2);
+      downloadFile(jsonContent, `dental_patients_${new Date().toISOString().split('T')[0]}.json`, 'application/json;charset=utf-8;');
+      showSuccess(language === 'bn' ? 'রোগীদের তালিকা JSON ফাইলটি ডাউনলোড হয়েছে!' : 'Patients list downloaded as JSON successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+    }
+  };
+
+  // Financial Registry Export
+  const exportTransactionsCSV = () => {
+    try {
+      const headers = ['Transaction ID', 'Type', 'Amount', 'Category', 'Date', 'Description', 'Related Patient Name', 'Recorded By', 'Created At'];
+      const rows = transactions.map(t => [
+        t.id || '',
+        t.type || '',
+        t.amount || 0,
+        t.category || '',
+        t.date || '',
+        t.description || '',
+        t.patientName || '',
+        t.recordedByName || t.recordedBy || '',
+        t.createdAt || ''
+      ]);
+
+      const csvContent = [headers.join(','), ...rows.map(r => r.map(escapeCSV).join(','))].join('\n');
+      downloadFile(csvContent, `dental_financial_transactions_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8;');
+      showSuccess(language === 'bn' ? 'লেনদেনের তথ্য CSV ফাইলটি ডাউনলোড হয়েছে!' : 'Financial records downloaded as CSV successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+    }
+  };
+
+  const exportTransactionsJSON = () => {
+    try {
+      const jsonContent = JSON.stringify(transactions, null, 2);
+      downloadFile(jsonContent, `dental_financial_transactions_${new Date().toISOString().split('T')[0]}.json`, 'application/json;charset=utf-8;');
+      showSuccess(language === 'bn' ? 'লেনদেনের তথ্য JSON ফাইলটি ডাউনলোড হয়েছে!' : 'Financial records downloaded as JSON successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+    }
+  };
+
+  // Full Database Export
+  const exportFullBackupJSON = () => {
+    try {
+      const backupData = {
+        exportedAt: new Date().toISOString(),
+        exportedBy: currentUser?.name || currentUser?.email || 'Admin',
+        softwareName: softwareName || 'ডেন্টাল ম্যানেজার PRO',
+        version: '1.0.0',
+        patients,
+        transactions,
+        appointments,
+        treatments,
+        prescriptions,
+        clinicSettings
+      };
+
+      const jsonContent = JSON.stringify(backupData, null, 2);
+      downloadFile(jsonContent, `dental_practice_full_backup_${new Date().toISOString().split('T')[0]}.json`, 'application/json;charset=utf-8;');
+      showSuccess(language === 'bn' ? 'সম্পূর্ণ সফটওয়্যার ব্যাকআপ JSON ডাউনলোড হয়েছে!' : 'Full clinical database backup JSON downloaded successfully!');
+    } catch (err) {
+      console.error(err);
+      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Full export failed!');
+    }
+  };
+
+  return (
+    <div className="font-sans max-w-6xl mx-auto">
+      
+      {/* Settings Header */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center pb-5 mb-6 border-b border-white/40">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-800 flex items-center">
+            <Settings2 className="w-5.5 h-5.5 mr-2 text-blue-600" />
+            {language === 'bn' ? 'সফটওয়্যার কন্ট্রোল ও সেটিংস প্যানেল' : 'Software Settings & Personalization'}
+          </h2>
+          <p className="text-slate-400 text-xs mt-0.5">
+            {language === 'bn' 
+              ? 'সফটওয়্যার নাম, লোগো, লগইন পেজ, ডক্টরের লেটারহেড প্যাড এবং ড্রপডাউন ওষুধের তালিকা কাস্টমাইজ করুন' 
+              : 'Configure software logo, name, logins, Rx templates and clinical catalog directory'}
+          </p>
+        </div>
+
+        {successMsg && (
+          <div className="mt-3 md:mt-0 bg-emerald-50 text-emerald-700 border border-emerald-250 font-bold text-xs px-4 py-2 rounded-xl flex items-center space-x-1.5 animate-pulse shadow-sm">
+            <span>✓ {successMsg}</span>
+          </div>
+        )}
+      </div>
+
+      {!isDoctor && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs font-semibold text-amber-800 mb-6 flex items-center space-x-2">
+          <span>⚠️ {language === 'bn' ? 'বিজ্ঞপ্তি: সেটিংস কাস্টমাইজেশন শুধুমাত্র ডাক্তার, এডমিন এবং অনুমতিপ্রাপ্ত সহকারী স্টাফদের জন্য সংরক্ষিত।' : 'Notice: Customization of settings and templates is restricted to Doctors/Admins and authorized Assistant staff.'}</span>
+        </div>
+      )}
+
+      {/* Main Settings Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        
+        {/* Navigation Rail / Sidebar Tabs */}
+        <div className="space-y-1.5 lg:col-span-1">
+          <button
+            onClick={() => setActiveSubTab('profile')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'profile' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <User className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'ডক্টরের চেম্বার প্রোফাইল' : 'Chamber & Doctor Profile'}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('branding')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'branding' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <Sparkles className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'সফটওয়্যার ও লগইন পেজ' : 'Branding & Login Page'}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('prescriptionStyle')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'prescriptionStyle' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <Palette className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'প্রেসক্রিপশন ডিজাইন ও কালার' : 'Prescription Theme Note'}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('presets')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'presets' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <ListPlus className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'লক্ষণ, রোগ ও উপদেশ প্রিসেট' : 'Diagnostic Rx Presets'}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('medicines')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'medicines' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <Pill className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'ওষুধ ক্যাটালগ ও ক্যাটাগরি' : 'Rx Medicines Directory'}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('backup')}
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+              activeSubTab === 'backup' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+            }`}
+          >
+            <Database className="w-4.5 h-4.5" />
+            <span>{language === 'bn' ? 'ব্যাকআপ ও ডাটা এক্সপোর্ট' : 'Backup & Export Data'}</span>
+          </button>
+        </div>
+
+        {/* Content Pane */}
+        <div className="lg:col-span-3">
+          
+          {/* TAB 1: Doctor and Chamber Profiles */}
+          {activeSubTab === 'profile' && (
+            <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm space-y-6">
+              <form onSubmit={handleSaveProfile} className="space-y-6">
+                
+                {/* Doctor details */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <User className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '১. ডক্টরের শিক্ষাগত ও প্রেসক্রিপশন তথ্য' : '1. Clinician Registry Data'}
+                  </h3>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডক্টরের পুরো নাম' : 'Doctor Name (Full)'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={doctorName}
+                        onChange={(e) => setDoctorName(e.target.value)}
+                        placeholder="e.g. Dr. Ashraful Islam"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিগ্রী / শিক্ষাগত যোগ্যতা' : 'Degree qualifications'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={doctorDegree}
+                        onChange={(e) => setDoctorDegree(e.target.value)}
+                        placeholder="e.g. BDS (Dhaka University)"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডেন্টাল স্পেশালিটি / স্লোগান' : 'Clinical Specialty Description'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={doctorSpeciality}
+                        onChange={(e) => setDoctorSpeciality(e.target.value)}
+                        placeholder="e.g. Oral & Dental Surgeon • Dental Specialist"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'বিএমডিসি নিবন্ধন নম্বর (BMDC Reg No)' : 'Clinical Registration / Reg No'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={doctorReg}
+                        onChange={(e) => setDoctorReg(e.target.value)}
+                        placeholder="e.g. 12589"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিফল্ট ডেইলী ভিজিট ফি (টাকা ৳)' : 'Default Daily Visit Fee (৳)'}</label>
+                      <input
+                        type="number"
+                        disabled={!isDoctor}
+                        value={defaultVisitFee}
+                        onChange={(e) => setDefaultVisitFee(Number(e.target.value))}
+                        placeholder="e.g. 500"
+                        min="0"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Chamber / Clinic Details */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <MapPin className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '২. ক্লিনিক বিবরণ ও চেম্বারের লেটারহেড' : '2. Clinic letterhead info'}
+                  </h3>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ক্লিনিক বা চেম্বারের নাম' : 'Chamber Name'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={clinicName}
+                        onChange={(e) => setClinicName(e.target.value)}
+                        placeholder="e.g. Hasimukh Dental Clinic"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ক্লিনিকের সংক্ষিপ্ত ঠিকানা' : 'Clinic Address'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={clinicAddress}
+                        onChange={(e) => setClinicAddress(e.target.value)}
+                        placeholder="e.g. Dhanmondi-32, Dhaka, Bangladesh"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'যোগাযোগ / হটলাইন নাম্বার' : 'Contact Phone / Hotline'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={clinicPhone}
+                        onChange={(e) => setClinicPhone(e.target.value)}
+                        placeholder="e.g. +8801700000000"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'অনুমোদিত সীল সই বা ডক্টরের স্বাক্ষরের লেখা' : 'Default Signature Stamp Footer Text'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={doctorSignature}
+                        onChange={(e) => setDoctorSignature(e.target.value)}
+                        placeholder="e.g. Dr. Ashraful Islam, MDS Dentist"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {isDoctor && (
+                  <div className="flex justify-end pt-3">
+                    <button
+                      type="submit"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{language === 'bn' ? 'সংরক্ষণ ও আপডেট করুন' : 'Save Profiles & Header'}</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+
+          {/* TAB 2: Software Branding Customizer */}
+          {activeSubTab === 'branding' && (
+            <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm space-y-6">
+              <form onSubmit={handleSaveBranding} className="space-y-6">
+                
+                {/* Brand Config */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <Sparkles className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '১. সফটওয়্যার টাইটেল ও লোগো কনফিগারেশন' : '1. Software Title & Logo Config'}
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'সফটওয়্যারের নাম' : 'Software Name'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        required
+                        value={softwareName}
+                        onChange={(e) => setSoftwareName(e.target.value)}
+                        placeholder="e.g. ডেন্টাল ম্যানেজার PRO"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'সফটওয়্যার স্লোগান / সাবটাইটেল' : 'Software Subtitle'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={softwareSubtitle}
+                        onChange={(e) => setSoftwareSubtitle(e.target.value)}
+                        placeholder="e.g. Dental Care Hub"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লোগো আইকন' : 'Logo Icon Style'}</label>
+                      <select
+                        disabled={!isDoctor}
+                        value={softwareLogoType}
+                        onChange={(e) => setSoftwareLogoType(e.target.value)}
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition"
+                      >
+                        <option value="ModernPro">Modern Dental Pro (৩ডি প্রিমিয়াম)</option>
+                        <option value="Stethoscope">Stethoscope (স্টেথোস্কোপ)</option>
+                        <option value="Heart">Heart (হার্ট/হৃদয়)</option>
+                        <option value="Activity">Activity (পালস লাইন)</option>
+                        <option value="Pill">Pill (ওষুধ ক্যাপসুল)</option>
+                        <option value="Smile">Smile (হাসিমুখ ডেন্টাল)</option>
+                        <option value="Hospital">Hospital (ক্লিনিক বিল্ডিং)</option>
+                        <option value="BriefcaseMedical">Medical Bag (ফার্স্ট এইড)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লোগো ও ব্রান্ড কালার' : 'Logo Theme Color'}</label>
+                      <select
+                        disabled={!isDoctor}
+                        value={logoColor}
+                        onChange={(e) => setLogoColor(e.target.value)}
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition"
+                      >
+                        <option value="blue">Classic Blue (নীল)</option>
+                        <option value="indigo">Royal Indigo (গাঢ় নীল)</option>
+                        <option value="emerald">Deep Emerald (সবুজ)</option>
+                        <option value="rose">Red Rose (লাল)</option>
+                        <option value="purple">Royal Purple (বেগুনি)</option>
+                        <option value="amber">Warm Amber (হলুদ/কমলা)</option>
+                        <option value="violet">Neon Violet (বেগুনী)</option>
+                        <option value="teal">Ocean Teal (টিয়া/নীল)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Logo Live Preview */}
+                  <div className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center space-x-3 max-w-sm">
+                    <div className="shrink-0">
+                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block mb-1">Live Icon Preview</span>
+                      <div className={`w-10 h-10 ${softwareLogoType === 'ModernPro' ? 'bg-transparent' : getLogoBgClass(logoColor)} rounded-xl flex items-center justify-center text-white ${softwareLogoType === 'ModernPro' ? '' : 'shadow-md'}`}>
+                        {getLogoIconComponent(softwareLogoType)}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block">Brand Preview</span>
+                      <span className="font-extrabold text-sm block text-slate-800">{softwareName || 'ডেন্টাল ম্যানেজার PRO'}</span>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase">{softwareSubtitle || 'Dental Care Hub'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Login Page Customizer details */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <User className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '২. লগইন পেজ কাস্টমাইজেশন' : '2. Login Page Customizer'}
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লগইন পেজ টাইটেল (বাংলা)' : 'Login Title (Bengali)'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={loginTitleBn}
+                        onChange={(e) => setLoginTitleBn(e.target.value)}
+                        placeholder="যেমন: ডেন্টাল ক্লিনিক লগইন পোর্টাল"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লগইন পেজ টাইটেল (ইংরেজি)' : 'Login Title (English)'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={loginTitleEn}
+                        onChange={(e) => setLoginTitleEn(e.target.value)}
+                        placeholder="e.g. Dental Practice Login Portal"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লগইন পেজ সাবটাইটেল (বাংলা)' : 'Login Subtitle (Bengali)'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={loginSubtitleBn}
+                        onChange={(e) => setLoginSubtitleBn(e.target.value)}
+                        placeholder="যেমন: পেশেন্ট ও প্রেসক্রিপশন ম্যানেজমেন্ট সিস্টেম"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লগইন পেজ সাবটাইটেল (ইংরেজি)' : 'Login Subtitle (English)'}</label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={loginSubtitleEn}
+                        onChange={(e) => setLoginSubtitleEn(e.target.value)}
+                        placeholder="e.g. Digital Patient, Prescription & Staff Assistant Hub"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {isDoctor && (
+                  <div className="flex justify-end pt-3">
+                    <button
+                      type="submit"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{language === 'bn' ? 'ব্র্যান্ডিং সংরক্ষণ করুন' : 'Save Software Branding'}</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+
+          {/* TAB 3: Prescription Styling & Design */}
+          {activeSubTab === 'prescriptionStyle' && (
+            <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm space-y-6">
+              <form onSubmit={handleSavePrescriptionStyle} className="space-y-6">
+                
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <Palette className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '১. প্রেসক্রিপশন প্যাড থিম কালার' : '1. Prescription Letterhead Theme'}
+                  </h3>
+
+                  <div className="space-y-3">
+                    <label className="block text-[11px] font-semibold text-slate-500">{language === 'bn' ? 'প্রেসক্রিপশন প্যাডের কালার প্যালেট বেছে নিন' : 'Select color scheme for patient prescription output'}</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {[
+                        { id: 'emerald', label: 'Emerald Green', bg: 'bg-emerald-600', text: 'text-emerald-800' },
+                        { id: 'blue', label: 'Classic Blue', bg: 'bg-blue-600', text: 'text-blue-800' },
+                        { id: 'indigo', label: 'Indigo Purple', bg: 'bg-indigo-600', text: 'text-indigo-800' },
+                        { id: 'violet', label: 'Bright Violet', bg: 'bg-violet-600', text: 'text-violet-800' },
+                        { id: 'slate', label: 'Corporate Slate', bg: 'bg-slate-600', text: 'text-slate-800' },
+                        { id: 'rose', label: 'Crimson Rose', bg: 'bg-rose-600', text: 'text-rose-800' },
+                        { id: 'teal', label: 'Ocean Teal', bg: 'bg-teal-600', text: 'text-teal-800' },
+                        { id: 'purple', label: 'Orchid Purple', bg: 'bg-purple-600', text: 'text-purple-800' },
+                      ].map((scheme) => (
+                        <button
+                          key={scheme.id}
+                          type="button"
+                          disabled={!isDoctor}
+                          onClick={() => setPrescriptionThemeColor(scheme.id)}
+                          className={`p-3 rounded-2xl text-left border transition flex items-center space-x-2 ${
+                            prescriptionThemeColor === scheme.id
+                              ? 'border-blue-500 bg-blue-50/55 ring-2 ring-blue-500/10 font-bold'
+                              : 'border-slate-200 bg-white hover:border-slate-350'
+                          }`}
+                        >
+                          <span className={`w-4 h-4 rounded-full ${scheme.bg} shrink-0 block`} />
+                          <span className="text-[11px] text-slate-700 truncate">{scheme.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer notes */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <FileText className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '২. প্রেসক্রিপশন ফুটারে রোগীর প্রতি বার্তা / নোট' : '2. Patient Prescription Footer Message'}
+                  </h3>
+
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'প্যাডের ফুটার বার্তা (বাংলা)' : 'Footer Note (Bengali)'}</label>
+                      <textarea
+                        disabled={!isDoctor}
+                        rows={2}
+                        value={prescriptionFooterBn}
+                        onChange={(e) => setPrescriptionFooterBn(e.target.value)}
+                        placeholder="যেমন: পুনরায় আসার সময় এই প্রেসক্রিপশনটি সাথে নিয়ে আসবেন।"
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition resize-none disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'প্যাডের ফুটার বার্তা (ইংরেজি)' : 'Footer Note (English)'}</label>
+                      <textarea
+                        disabled={!isDoctor}
+                        rows={2}
+                        value={prescriptionFooterEn}
+                        onChange={(e) => setPrescriptionFooterEn(e.target.value)}
+                        placeholder="e.g. Please bring this prescription on your next visit."
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition resize-none disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Color Layout Mock Preview */}
+                <div className="border border-slate-150 rounded-2xl p-4 bg-white space-y-3">
+                  <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block">Interactive Rx Pad Layout Preview</span>
+                  
+                  <div className="border border-slate-200 rounded-xl p-3 bg-white space-y-3">
+                    <div className={`flex justify-between items-start border-b-2 ${getPrescriptionThemeDetails(prescriptionThemeColor).border} pb-2`}>
+                      <div>
+                        <div className={`font-bold text-xs ${getPrescriptionThemeDetails(prescriptionThemeColor).text}`}>{doctorName || 'Dr. Ashraful Islam'}</div>
+                        <div className="text-[9px] text-slate-500">BDS • Dental Surgeon</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-extrabold text-[10px] text-slate-700">{clinicName || 'Hasimukh Dental Care'}</div>
+                        <div className="text-[8px] text-slate-400">Dhanmondi, Dhaka</div>
+                      </div>
+                    </div>
+                    
+                    <div className="grid grid-cols-4 gap-2 text-[9px] min-h-[50px]">
+                      <div className="col-span-1 border-r border-slate-100 pr-1 space-y-2">
+                        <div>
+                          <div className="font-bold text-slate-700">Symptoms:</div>
+                          <div className="text-slate-400 leading-tight">Tooth pain, swollen gums</div>
+                        </div>
+                        <div>
+                          <div className="font-bold text-slate-700">Diagnosis:</div>
+                          <div className={`p-1 rounded text-[8px] leading-tight font-semibold ${getPrescriptionThemeDetails(prescriptionThemeColor).light} text-slate-600`}>Dental Caries</div>
+                        </div>
+                      </div>
+                      <div className="col-span-3 pl-1">
+                        <div className={`font-bold ${getPrescriptionThemeDetails(prescriptionThemeColor).text} text-[10px] border-b border-slate-100 pb-0.5 mb-1.5`}>℞ Medicines</div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between font-semibold">
+                            <span>1. Cap. Amoxicillin 500mg</span>
+                            <span className="text-[8px] italic text-slate-400">1+1+1 (After meal)</span>
+                          </div>
+                          <div className="flex justify-between font-semibold">
+                            <span>2. Tab. Ace 500mg</span>
+                            <span className="text-[8px] italic text-slate-400">1+0+1 (If pain)</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-slate-100 pt-1.5 flex justify-between items-end text-[7px] text-slate-400">
+                      <div>
+                        <div>{language === 'bn' ? prescriptionFooterBn : prescriptionFooterEn}</div>
+                        <div className="mt-0.5">Powered by {softwareName || 'ডেন্টাল ম্যানেজার PRO'}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="border-t border-slate-300 w-16 pt-0.5 text-center">{doctorSignature || 'Doctor Sign'}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {isDoctor && (
+                  <div className="flex justify-end pt-3">
+                    <button
+                      type="submit"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{language === 'bn' ? 'ডিজাইন কাস্টমাইজেশন সংরক্ষণ করুন' : 'Save Prescription Style'}</span>
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+
+          {/* TAB 4: Custom Presets Symptom & Diagnosis & Advice */}
+          {activeSubTab === 'presets' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              
+              {/* Symptoms Customization */}
+              <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4">
+                <h3 className="text-xs font-extrabold text-slate-700 flex items-center uppercase tracking-wide">
+                  <Activity className="w-4.5 h-4.5 text-rose-500 mr-2" />
+                  {language === 'bn' ? 'ওষুধ লক্ষণাবলী প্রিসেট তালিকা' : 'Preset Case Symptoms'}
+                </h3>
+
+                {isDoctor && (
+                  <div className="flex space-x-2">
+                    <input
+                      type="text"
+                      value={newSymptom}
+                      onChange={(e) => setNewSymptom(e.target.value)}
+                      placeholder={language === 'bn' ? 'নতুন লক্ষণ (যেমন: প্রবল দাঁত ব্যথা)' : 'New custom symptom'}
+                      className="flex-1 border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-rose-400 bg-white outline-none transition"
+                    />
+                    <button
+                      onClick={handleAddSymptom}
+                      className="bg-rose-500 hover:bg-rose-600 text-white p-2.5 rounded-xl transition shadow-sm"
+                      title={language === 'bn' ? 'লক্ষণ প্রিসেট যোগ করুন' : 'Add custom symptom preset'}
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="border border-slate-100 rounded-xl p-3 bg-white/40 max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+                  {(!clinicSettings?.presetSymptoms || clinicSettings.presetSymptoms.length === 0) ? (
+                    <p className="text-slate-400 text-xs italic py-4 text-center">{t('noData')}</p>
+                  ) : (
+                    clinicSettings.presetSymptoms.map((sym, idx) => (
+                      <div key={idx} className="py-2 flex justify-between items-center text-xs">
+                        <span className="text-slate-750 font-bold">{sym}</span>
+                        {isDoctor && (
+                          <button
+                            onClick={() => handleDeleteSymptom(idx)}
+                            className="text-slate-350 hover:text-rose-600 p-1 rounded transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Diagnosis Customization */}
+              <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4">
+                <h3 className="text-xs font-extrabold text-slate-700 flex items-center uppercase tracking-wide">
+                  <Clipboard className="w-4.5 h-4.5 text-blue-500 mr-2" />
+                  {language === 'bn' ? 'রোগ নির্ণয় (Diagnosis) প্রিসেট তালিকা' : 'Preset Diagnosis catalog'}
+                </h3>
+
+                {isDoctor && (
+                  <div className="flex space-x-2">
+                    <input
+                      type="text"
+                      value={newDiagnosis}
+                      onChange={(e) => setNewDiagnosis(e.target.value)}
+                      placeholder={language === 'bn' ? 'নতুন রোগ (যেমন: ডেন্টাল অ্যাবসেস)' : 'New custom diagnosis'}
+                      className="flex-1 border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-400 bg-white outline-none transition"
+                    />
+                    <button
+                      onClick={handleAddDiagnosis}
+                      className="bg-blue-500 hover:bg-blue-600 text-white p-2.5 rounded-xl transition shadow-sm"
+                      title={language === 'bn' ? 'রোগ প্রিসেট যোগ করুন' : 'Add custom diagnosis preset'}
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="border border-slate-100 rounded-xl p-3 bg-white/40 max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+                  {(!clinicSettings?.presetDiagnosis || clinicSettings.presetDiagnosis.length === 0) ? (
+                    <p className="text-slate-400 text-xs italic py-4 text-center">{t('noData')}</p>
+                  ) : (
+                    clinicSettings.presetDiagnosis.map((diag, idx) => (
+                      <div key={idx} className="py-2 flex justify-between items-center text-xs">
+                        <span className="text-slate-755 font-extrabold text-indigo-900">{diag}</span>
+                        {isDoctor && (
+                          <button
+                            onClick={() => handleDeleteDiagnosis(idx)}
+                            className="text-slate-350 hover:text-rose-600 p-1 rounded transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Advices Customization */}
+              <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4 md:col-span-2">
+                <h3 className="text-xs font-extrabold text-slate-700 flex items-center uppercase tracking-wide">
+                  <CheckSquare className="w-4.5 h-4.5 text-emerald-500 mr-2" />
+                  {language === 'bn' ? 'পরামর্শ / উপদেশ সমূহ' : 'Prescription Preset Advices'}
+                </h3>
+
+                {isDoctor && (
+                  <div className="flex space-x-2">
+                    <input
+                      type="text"
+                      value={newAdvice}
+                      onChange={(e) => setNewAdvice(e.target.value)}
+                      placeholder={language === 'bn' ? 'নতুন পরামর্শ (যেমন: দিনে দুইবার ভালোমত দাঁত ব্রাশ করবেন)' : 'New advice line'}
+                      className="flex-1 border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-400 bg-white outline-none transition"
+                    />
+                    <button
+                      onClick={handleAddAdvice}
+                      className="bg-emerald-500 hover:bg-emerald-600 text-white p-2.5 rounded-xl transition shadow-sm"
+                      title={language === 'bn' ? 'উপদেশ প্রিসেট যোগ করুন' : 'Add custom advice preset'}
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="border border-slate-100 rounded-xl p-3 bg-white/40 max-h-[220px] overflow-y-auto divide-y divide-slate-100">
+                  {(!clinicSettings?.presetAdvices || clinicSettings.presetAdvices.length === 0) ? (
+                    <p className="text-slate-400 text-xs italic py-4 text-center">{t('noData')}</p>
+                  ) : (
+                    clinicSettings.presetAdvices.map((adv, idx) => (
+                      <div key={idx} className="py-2.5 flex justify-between items-start text-xs text-slate-700">
+                        <span className="flex-1 leading-relaxed pr-3">• {adv}</span>
+                        {isDoctor && (
+                          <button
+                            onClick={() => handleDeleteAdvice(idx)}
+                            className="text-slate-350 hover:text-rose-600 p-1 rounded transition shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 5: Preset Medicines & Drug Categories */}
+          {activeSubTab === 'medicines' && (
+            <div className="space-y-6">
+              
+              {/* Drug Categories Header Configuration */}
+              <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4">
+                <h3 className="text-xs font-extrabold text-slate-700 flex items-center uppercase tracking-wide">
+                  <Tag className="w-4.5 h-4.5 text-purple-500 mr-2" />
+                  {language === 'bn' ? 'ওষুধ ড্রাগ ক্যাটাগরি তালিকা' : 'Drug Prescription Custom Categories'}
+                </h3>
+
+                {isDoctor && (
+                  <div className="flex space-x-2 max-w-md">
+                    <input
+                      type="text"
+                      value={newCategory}
+                      onChange={(e) => setNewCategory(e.target.value)}
+                      placeholder={language === 'bn' ? 'যেমন: অ্যান্টিবায়োটিক' : 'New medicine category name'}
+                      className="flex-1 border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-purple-400 bg-white outline-none transition"
+                    />
+                    <button
+                      onClick={handleAddCategory}
+                      className="bg-purple-500 hover:bg-purple-600 text-white p-2.5 rounded-xl transition shadow"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 p-3 border border-slate-100 bg-white/35 rounded-2xl min-h-[60px]">
+                  {(!clinicSettings?.drugCategories || clinicSettings.drugCategories.length === 0) ? (
+                    <span className="text-slate-400 text-[11px] italic p-1">{t('noData')}</span>
+                  ) : (
+                    clinicSettings.drugCategories.map((cat, idx) => (
+                      <span 
+                        key={idx} 
+                        className="inline-flex items-center space-x-1 px-3 py-1 rounded-full text-[11px] font-bold bg-purple-100 border border-purple-200 text-purple-800"
+                      >
+                        <span>{cat}</span>
+                        {isDoctor && (
+                          <button 
+                            onClick={() => handleDeleteCategory(idx)} 
+                            className="text-purple-400 hover:text-purple-900 outline-none hover:bg-purple-200/50 rounded-full p-0.5 ml-1 inline-flex"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Add Preset Medicine to Suggested Directory catalog */}
+              <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4">
+                <h3 className="text-xs font-extrabold text-slate-700 flex items-center uppercase tracking-wide">
+                  <Pill className="w-4.5 h-4.5 text-blue-600 mr-2" />
+                  {language === 'bn' ? 'নতুন প্রিসেট ওষুধ যোগ করুন' : 'Add Medicine Preset to Registry'}
+                </h3>
+
+                {isDoctor ? (
+                  <form onSubmit={handleAddPresetMedicine} className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-slate-50/50 p-4 rounded-2xl border border-slate-100/50">
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] text-slate-450 uppercase font-bold mb-1">{t('medicineName')} *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newMedName}
+                        onChange={(e) => setNewMedName(e.target.value)}
+                        placeholder="e.g. Tab. Ecap 400IU"
+                        className="w-full border border-slate-205 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none transition"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-slate-450 uppercase font-bold mb-1">{t('dosage')} *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newMedDosage}
+                        onChange={(e) => setNewMedDosage(e.target.value)}
+                        placeholder="e.g. 1-0-1"
+                        className="w-full border border-slate-205 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none transition"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-slate-450 uppercase font-bold mb-1">{t('duration')} *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newMedDuration}
+                        onChange={(e) => setNewMedDuration(e.target.value)}
+                        placeholder="e.g. 5 days"
+                        className="w-full border border-slate-205 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none transition"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-slate-450 uppercase font-bold mb-1">{t('instructions')}</label>
+                      <input
+                        type="text"
+                        value={newMedInstructions}
+                        onChange={(e) => setNewMedInstructions(e.target.value)}
+                        placeholder="খাওয়ার পরে (After meal)"
+                        className="w-full border border-slate-205 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none transition"
+                      />
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <label className="block text-[10px] text-slate-450 uppercase font-bold mb-1">{language === 'bn' ? 'ওষুধের ক্যাটাগরি' : 'Drug Category'}</label>
+                      <select
+                        value={newMedCategory}
+                        onChange={(e) => setNewMedCategory(e.target.value)}
+                        className="w-full border border-slate-205 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none transition"
+                      >
+                        <option value="">{language === 'bn' ? '-- বেছে নিন --' : '-- Choose Category --'}</option>
+                        {(clinicSettings?.drugCategories || []).map((cat, i) => (
+                          <option key={i} value={cat}>{cat}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-2 flex items-end">
+                      <button
+                        type="submit"
+                        className="w-full bg-blue-650 hover:bg-blue-700 text-white font-bold text-xs py-2.5 px-4 rounded-xl transition flex items-center justify-center space-x-1 shadow-md shadow-blue-100"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{language === 'bn' ? 'ওষুধ ক্যাটালগে যুক্ত করুন' : 'Register medicine item'}</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="text-slate-400 text-xs italic bg-slate-50 p-3 rounded-xl">{language === 'bn' ? 'ওষুধ এডিট করতে ডক্টর প্রোফাইলে ডেক্সটপ চেম্বার দিয়ে লগইন করুন।' : 'Only doctor can insert new medicine listings.'}</p>
+                )}
+
+                {/* Preset Medicines Directory list */}
+                <div className="space-y-3 pt-2">
+                  <h4 className="text-xs font-bold text-slate-600/90 tracking-wider uppercase">🏠 {language === 'bn' ? 'রেজিস্ট্রিকৃত প্রিসেট ওষুধের তালিকা' : 'Registered Catalog Directory'}</h4>
+                  
+                  <div className="border border-slate-100 rounded-2xl overflow-hidden bg-white/45">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50/70 border-b border-slate-100 text-slate-450 font-bold uppercase tracking-wider text-[10px]">
+                            <th className="py-2.5 px-4">{t('medicineName')}</th>
+                            <th className="py-2.5 px-3">{t('dosage')}</th>
+                            <th className="py-2.5 px-3">{t('duration')}</th>
+                            <th className="py-2.5 px-3">{t('instructions')}</th>
+                            <th className="py-2.5 px-3">{language === 'bn' ? 'ক্যাটাগরি' : 'Category'}</th>
+                            {isDoctor && <th className="py-2.5 px-4 text-right"></th>}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                          {(!clinicSettings?.presetMedicines || clinicSettings.presetMedicines.length === 0) ? (
+                            <tr>
+                              <td colSpan={6} className="py-8 text-center text-slate-400 italic">{t('noData')}</td>
+                            </tr>
+                          ) : (
+                            clinicSettings.presetMedicines.map((med, idx) => (
+                              <tr key={idx} className="hover:bg-slate-50/30 transition">
+                                <td className="py-2.5 px-4 font-bold text-slate-900">{med.name}</td>
+                                <td className="py-2.5 px-3"><span className="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-800 text-[11px]">{med.dosage}</span></td>
+                                <td className="py-2.5 px-3">{med.duration}</td>
+                                <td className="py-2.5 px-3 italic text-emerald-700 text-[11px]">{med.instructions}</td>
+                                <td className="py-2.5 px-3">
+                                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 border border-indigo-100 text-indigo-700">{med.category}</span>
+                                </td>
+                                {isDoctor && (
+                                  <td className="py-2.5 px-4 text-right">
+                                    <button
+                                      onClick={() => handleDeletePresetMedicine(idx)}
+                                      className="text-slate-400 hover:text-rose-600 p-1 rounded transition"
+                                      title={language === 'bn' ? 'সংরক্ষণাগার থেকে ডিলিট করুন' : 'Delete preset medicine copy'}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </td>
+                                )}
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* TAB 6: Backup & Local Export Data Hub */}
+          {activeSubTab === 'backup' && (
+            <div className="space-y-6">
+              
+              {/* Header card */}
+              <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm bg-gradient-to-br from-blue-50/40 to-indigo-50/30">
+                <div className="flex items-start space-x-4">
+                  <div className="bg-blue-100 p-3 rounded-2xl text-blue-600 shrink-0">
+                    <Database className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-850">
+                      {language === 'bn' ? 'ডাটাবেজ ব্যাকআপ এবং এক্সপোর্ট হাবে আপনাকে স্বাগতম' : 'Data Backup & Patient Export Utility'}
+                    </h3>
+                    <p className="text-slate-500 text-xs mt-1 leading-relaxed">
+                      {language === 'bn' 
+                        ? 'আপনার ক্লিনিকের রোগীর তথ্য এবং আর্থিক হিসাব সুরক্ষিত রাখুন। আপনি যেকোনো সময় এইখান থেকে সম্পূর্ণ ডাটাবেজ ব্যাকআপ বা ক্যাটাগরি ভিত্তিক এক্সেল (CSV) ফরম্যাটে ডাটা এক্সপোর্ট করে কম্পিউটারে সংরক্ষণ করে রাখতে পারবেন।'
+                        : 'Secure and download your clinic patient entries, diagnostic prescriptions, and transactions. Export custom datasets locally in Excel (CSV) or JSON formatting for offline reference and data safety.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Complete Practice Backup Block */}
+              <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm bg-slate-900 text-white space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center">
+                  <div className="space-y-1">
+                    <span className="bg-blue-500/20 text-blue-300 border border-blue-500/35 text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full inline-block">
+                      ★ Recommended Backup
+                    </span>
+                    <h3 className="text-base font-extrabold text-white mt-2 flex items-center">
+                      <ShieldCheck className="w-5 h-5 text-emerald-400 mr-2" />
+                      {language === 'bn' ? 'সম্পূর্ণ ক্লিনিক ক্লাউড ব্যাকআপ (.JSON)' : 'Complete Clinical Cloud Backup (.JSON)'}
+                    </h3>
+                    <p className="text-slate-300 text-xs mt-1 max-w-xl">
+                      {language === 'bn'
+                        ? 'এই ফাইলে আপনার ডেন্টাল ক্লিনিকের সকল পেশেন্ট, প্রেসক্রিপশন, অ্যাপয়েন্টমেন্ট, ট্রিটমেন্ট হিস্টোরি, অ্যাকাউন্টস ট্রানজেকশন এবং কাস্টম সেটিংস সব ডেটা একত্রে একটি একক ফাইলে ব্যাকআপ করা হবে।'
+                        : 'Downloads all registered patients, treatments, prescription sheets, appointments, finance transaction logs, and settings parameters in a structured JSON file.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={exportFullBackupJSON}
+                    className="mt-3 sm:mt-0 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs px-5 py-3 rounded-xl transition flex items-center space-x-1.5 shrink-0 shadow-lg shadow-blue-500/25 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{language === 'bn' ? 'সম্পূর্ণ ডেটাবেজ ডাউনলোড করুন' : 'Export Complete Backup'}</span>
+                  </button>
+                </div>
+
+                {/* Database stats banner */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-white/5 p-4 rounded-2xl border border-white/10 text-center">
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('patients')}</span>
+                    <span className="text-lg font-black text-blue-400">{patients.length}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-bold uppercase">{t('appointments')}</span>
+                    <span className="text-lg font-black text-amber-400">{appointments.length}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-bold uppercase">{language === 'bn' ? 'চিকিৎসা' : 'Treatments'}</span>
+                    <span className="text-lg font-black text-emerald-400">{treatments.length}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-bold uppercase">{language === 'bn' ? 'প্রেসক্রিপশন' : 'Prescriptions'}</span>
+                    <span className="text-lg font-black text-purple-400">{prescriptions.length}</span>
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-bold uppercase">{language === 'bn' ? 'লেনদেন' : 'Transactions'}</span>
+                    <span className="text-lg font-black text-rose-400">{transactions.length}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Individual Export Modules */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                {/* Patients database backup */}
+                <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4 bg-white">
+                  <div className="flex items-center space-x-3">
+                    <div className="bg-emerald-50 p-2.5 rounded-xl text-emerald-600">
+                      <User className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                        {language === 'bn' ? 'রোগী ডাটাবেজ ক্যাটালগ' : 'Patient Database Catalog'}
+                      </h4>
+                      <span className="text-[10px] font-bold text-slate-400 block">{patients.length} {language === 'bn' ? 'জন নিবন্ধিত রোগী' : 'patients on record'}</span>
+                    </div>
+                  </div>
+                  
+                  <p className="text-slate-500 text-xs leading-relaxed">
+                    {language === 'bn'
+                      ? 'রোগীর নাম, বয়স, ফোন নাম্বার, ঠিকানা, ব্লাড গ্রুপ এবং মেডিকেল হিস্টোরি সহ সমস্ত ডাটা এক্সপোর্ট করুন।'
+                      : 'Download clean patient demographics, medical history registries, address and age parameters.'}
+                  </p>
+
+                  <div className="flex space-x-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={exportPatientsCSV}
+                      className="flex-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>Excel (CSV)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportPatientsJSON}
+                      className="flex-1 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <FileJson className="w-4 h-4" />
+                      <span>JSON File</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Financial Transactions Registry Backup */}
+                <div className="glass-card p-5 rounded-3xl border border-white/60 shadow-sm space-y-4 bg-white">
+                  <div className="flex items-center space-x-3">
+                    <div className="bg-indigo-50 p-2.5 rounded-xl text-indigo-600">
+                      <FileText className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                        {language === 'bn' ? 'আর্থিক লেনদেন রেজিস্ট্রি' : 'Financial Registry ledger'}
+                      </h4>
+                      <span className="text-[10px] font-bold text-slate-400 block">
+                        {transactions.length} {language === 'bn' ? 'টি এন্ট্রি রেকর্ড' : 'transaction logs'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-slate-500 text-xs leading-relaxed">
+                    {language === 'bn'
+                      ? 'ক্লিনিকের আয়-ব্যয়ের হিসাব, পেমেন্ট ক্যাটাগরি, তারিখ ও বিবরণ সহ বিস্তারিত ফিন্যান্সিয়াল রেজিস্ট্রি।'
+                      : 'Download the transaction registry with billing types, categories, patient associations, and timestamps.'}
+                  </p>
+
+                  <div className="flex space-x-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={exportTransactionsCSV}
+                      className="flex-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>Excel (CSV)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportTransactionsJSON}
+                      className="flex-1 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs py-2 px-3 rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                    >
+                      <FileJson className="w-4 h-4" />
+                      <span>JSON File</span>
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* Safety banner warning */}
+              <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start space-x-3 text-xs text-amber-800">
+                <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-bold">
+                    {language === 'bn' ? 'সুরক্ষা ও ডাটা প্রাইভেসি সতর্কতা:' : 'Security & Patient Privacy Warning:'}
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    {language === 'bn'
+                      ? 'ডাউনলোডকৃত ব্যাকআপ ফাইলগুলোতে আপনার ক্লিনিকের রোগীদের স্পর্শকাতর স্বাস্থ্য সম্পর্কিত তথ্য ও আর্থিক ডাটা থাকে। এই ফাইলগুলো সবসময় নিরাপদ রাখুন এবং কারো সাথে শেয়ার করা থেকে বিরত থাকুন।'
+                      : 'Exported backup spreadsheets contain sensitive protected health information (PHI) and billing details. Please ensure these backup files are stored in a secure local drive or password-protected folder.'}
+                  </p>
+                </div>
+              </div>
+
+            </div>
+          )}
+
+        </div>
+
+      </div>
+
+    </div>
+  );
+};
