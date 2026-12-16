@@ -13,7 +13,7 @@ RewriteRule ^(index\.html)?$ /index.md [L,E=MDNEG:1]
 <IfModule mod_headers.c>
   # Advertise llms.txt and the Markdown alternate on the homepage
   <If "%{REQUEST_URI} =~ m#^/(index\.(html|md))?$#">
-    Header set Link "</llms.txt>; rel=\"describedby\"; type=\"text/plain\", </index.md>; rel=\"alternate\"; type=\"text/markdown\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\""
+    Header set Link '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </sitemap.xml>; rel="sitemap"; type="application/xml"'
     Header merge Vary "Accept"
   </If>
 </IfModule>
