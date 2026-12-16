@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { AppLogo, BrandTitle } from './BrandLogo';
+import { AppLogo, BrandTitle, PoweredByBadge } from './BrandLogo';
 import {
   Key,
   Mail,
@@ -159,7 +159,9 @@ export const Login: React.FC = () => {
         <div className="mx-auto h-20 w-20 flex items-center justify-center filter drop-shadow-md">
           <AppLogo
             softwareLogoType={clinicSettings?.softwareLogoType}
+            softwareLogoImage={clinicSettings?.softwareLogoImage}
             logoColor={clinicSettings?.logoColor}
+            alt={clinicSettings?.softwareName || 'System Logo'}
             className="h-20 w-20 shrink-0"
           />
         </div>
@@ -461,6 +463,19 @@ export const Login: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Powered By Company Badge */}
+        {clinicSettings?.showPoweredBy !== false && (clinicSettings?.poweredByName || clinicSettings?.poweredByLogo) && (
+          <div className="mt-6 flex justify-center">
+            <PoweredByBadge
+              poweredByName={clinicSettings?.poweredByName}
+              poweredByLogo={clinicSettings?.poweredByLogo}
+              poweredByUrl={clinicSettings?.poweredByUrl}
+              showPoweredBy={clinicSettings?.showPoweredBy}
+              variant="login"
+            />
+          </div>
+        )}
       </div>
     </div>
   );

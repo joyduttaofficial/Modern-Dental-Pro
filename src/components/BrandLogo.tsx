@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Heart, 
   Activity, 
@@ -7,8 +7,10 @@ import {
   Smile, 
   Hospital, 
   BriefcaseMedical, 
-  Stethoscope 
+  Stethoscope,
+  Building2
 } from 'lucide-react';
+import { sanitizeImageSrc, sanitizeExternalUrl } from '../utils/imageHelper';
 
 export const getLogoIcon = (iconName?: string) => {
   switch (iconName) {
@@ -161,15 +163,39 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({ className = "w-10 h-10" })
 
 interface AppLogoProps {
   softwareLogoType?: string;
+  softwareLogoImage?: string;
   logoColor?: string;
   className?: string;
+  alt?: string;
 }
 
 export const AppLogo: React.FC<AppLogoProps> = ({ 
   softwareLogoType = 'ModernPro', 
+  softwareLogoImage,
   logoColor = 'teal', 
-  className = "w-10 h-10" 
+  className = "w-10 h-10",
+  alt = "System Logo"
 }) => {
+  const [imgError, setImgError] = useState(false);
+  const safeImageSrc = sanitizeImageSrc(softwareLogoImage);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [softwareLogoImage]);
+
+  if (safeImageSrc && !imgError) {
+    return (
+      <div className={`${className} rounded-xl bg-white/95 border border-white/80 shadow-md p-1 flex items-center justify-center overflow-hidden shrink-0`}>
+        <img
+          src={safeImageSrc}
+          alt={alt}
+          onError={() => setImgError(true)}
+          className="w-full h-full object-contain rounded-lg"
+        />
+      </div>
+    );
+  }
+
   if (softwareLogoType === 'ModernPro' || !softwareLogoType) {
     return <BrandLogo className={className} />;
   }
@@ -227,3 +253,91 @@ export const BrandTitle: React.FC<BrandTitleProps> = ({
     </div>
   );
 };
+
+interface PoweredByBadgeProps {
+  poweredByName?: string;
+  poweredByLogo?: string;
+  poweredByUrl?: string;
+  showPoweredBy?: boolean;
+  variant?: 'login' | 'footer' | 'preview';
+  className?: string;
+}
+
+export const PoweredByBadge: React.FC<PoweredByBadgeProps> = ({
+  poweredByName,
+  poweredByLogo,
+  poweredByUrl,
+  showPoweredBy = true,
+  variant = 'login',
+  className = ''
+}) => {
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [poweredByLogo]);
+
+  if (showPoweredBy === false) return null;
+
+  const cleanName = poweredByName?.trim() || '';
+  const safeLogo = sanitizeImageSrc(poweredByLogo);
+  const safeUrl = sanitizeExternalUrl(poweredByUrl);
+
+  if (!cleanName && !safeLogo) {
+    return null;
+  }
+
+  const containerStyle =
+    variant === 'login'
+      ? 'inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-white/70 backdrop-blur-md border border-white/80 shadow-sm text-slate-700'
+      : variant === 'preview'
+        ? 'inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 shadow-xs text-slate-700'
+        : 'inline-flex items-center gap-2 text-slate-600';
+
+  const content = (
+    <>
+      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+        Powered by
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        {safeLogo && !logoError ? (
+          <img
+            src={safeLogo}
+            alt={cleanName || 'Company Logo'}
+            onError={() => setLogoError(true)}
+            className="w-5 h-5 rounded-md object-contain bg-white border border-slate-200/70 p-0.5 shrink-0"
+          />
+        ) : (
+          <span className="w-5 h-5 rounded-md bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-500 shrink-0">
+            <Building2 className="w-3 h-3" />
+          </span>
+        )}
+        {cleanName && (
+          <span className="text-xs font-extrabold text-slate-800 tracking-tight">
+            {cleanName}
+          </span>
+        )}
+      </span>
+    </>
+  );
+
+  if (safeUrl) {
+    return (
+      <a
+        href={safeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`${containerStyle} hover:border-blue-300 hover:text-blue-700 transition ${className}`}
+      >
+        {content}
+      </a>
+    );
+  }
+
+  return (
+    <div className={`${containerStyle} ${className}`}>
+      {content}
+    </div>
+  );
+};
+

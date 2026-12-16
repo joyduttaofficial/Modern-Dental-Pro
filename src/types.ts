@@ -121,6 +121,7 @@ export interface ClinicSettings {
   softwareName?: string;
   softwareSubtitle?: string;
   softwareLogoType?: string;
+  softwareLogoImage?: string;
   logoColor?: string;
   loginTitleBn?: string;
   loginTitleEn?: string;
@@ -129,6 +130,10 @@ export interface ClinicSettings {
   prescriptionThemeColor?: string;
   prescriptionFooterBn?: string;
   prescriptionFooterEn?: string;
+  showPoweredBy?: boolean;
+  poweredByName?: string;
+  poweredByLogo?: string;
+  poweredByUrl?: string;
 }
 
 export interface Transaction {

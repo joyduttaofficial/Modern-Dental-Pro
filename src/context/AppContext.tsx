@@ -263,6 +263,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           softwareName: "ডেন্টাল ম্যানেজার PRO",
           softwareSubtitle: "Dental Care Hub",
           softwareLogoType: "Stethoscope",
+          softwareLogoImage: "",
           logoColor: "blue",
           loginTitleBn: "ডেন্টাল ক্লিনিক লগইন পোর্টাল",
           loginTitleEn: "Dental Practice Login Portal",
@@ -270,7 +271,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           loginSubtitleEn: "Digital Patient, Prescription & Staff Assistant Hub",
           prescriptionThemeColor: "emerald",
           prescriptionFooterBn: "পুনরায় আসার সময় এই প্রেসক্রিপশনটি সাথে নিয়ে আসবেন। যেকোনো সমস্যায় যোগাযোগ করুন।",
-          prescriptionFooterEn: "Please bring this prescription on your next visit. In case of emergency, contact doctor."
+          prescriptionFooterEn: "Please bring this prescription on your next visit. In case of emergency, contact doctor.",
+          showPoweredBy: true,
+          poweredByName: "",
+          poweredByLogo: "",
+          poweredByUrl: ""
         };
         try {
           await setDoc(settingsDocRef, defaultSettings);

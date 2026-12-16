@@ -9,8 +9,9 @@ import { Prescriptions } from './components/Prescriptions';
 import { StaffManager } from './components/StaffManager';
 import { Settings } from './components/Settings';
 import { Transactions } from './components/Transactions';
-import { AppLogo, BrandTitle } from './components/BrandLogo';
+import { AppLogo, BrandTitle, PoweredByBadge } from './components/BrandLogo';
 import { GlobalPatientSearch } from './components/GlobalPatientSearch';
+import { sanitizeImageSrc } from './utils/imageHelper';
 
 import { 
   Stethoscope, 
@@ -129,6 +130,22 @@ const MainAppContent: React.FC = () => {
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
 
+  // Sync browser tab title & favicon with custom software branding
+  useEffect(() => {
+    const brandTitle = clinicSettings?.softwareName?.trim() || 'Modern Dental Pro';
+    document.title = brandTitle;
+
+    const customIcon = sanitizeImageSrc(clinicSettings?.softwareLogoImage);
+    const defaultIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 500 500'%3E%3Cpath d='M240 110C170 90 160 180 170 230C175 260 185 290 188 320C193 370 178 410 215 440C230 452 245 435 242 400C238 350 205 320 200 260C195 200 205 150 240 130V110Z' fill='%230d9488' /%3E%3Cpath d='M260 110C330 90 340 180 330 230C325 260 315 290 312 320C307 370 322 410 285 440C270 452 255 435 258 400C262 350 295 320 300 260C305 200 295 150 260 130V110Z' fill='%231e3a8a' /%3E%3Cpath d='M150 280C140 310 180 345 230 345C310 345 375 270 395 180C397 170 390 172 385 178C355 240 295 315 230 315C185 315 160 295 150 280Z' fill='%230f172a' /%3E%3Cpath d='M230 285L330 185' stroke='%230d9488' stroke-width='18' stroke-linecap='round' /%3E%3Cpath d='M335 180L335 225M335 180L290 180' stroke='%230d9488' stroke-width='18' stroke-linecap='round' stroke-linejoin='round' /%3E%3Cpath d='M150 280L165 260M150 280L135 260' stroke='%230f172a' stroke-width='12' stroke-linecap='round' stroke-linejoin='round' /%3E%3C/svg%3E";
+    let link = document.querySelector("link[rel~='icon']") as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = customIcon || defaultIcon;
+  }, [clinicSettings?.softwareName, clinicSettings?.softwareLogoImage]);
+
   // Automatically close mobile menu bar when the active tab/page changes
   useEffect(() => {
     setIsMobileMenuOpen(false);
@@ -234,7 +251,9 @@ const MainAppContent: React.FC = () => {
           <div className="flex items-center space-x-3 min-w-0">
             <AppLogo 
               softwareLogoType={clinicSettings?.softwareLogoType} 
+              softwareLogoImage={clinicSettings?.softwareLogoImage}
               logoColor={clinicSettings?.logoColor} 
+              alt={clinicSettings?.softwareName || 'System Logo'}
               className="w-10 h-10 shrink-0" 
             />
             <BrandTitle 
@@ -341,7 +360,9 @@ const MainAppContent: React.FC = () => {
         <div className="flex items-center space-x-2">
           <AppLogo 
             softwareLogoType={clinicSettings?.softwareLogoType} 
+            softwareLogoImage={clinicSettings?.softwareLogoImage}
             logoColor={clinicSettings?.logoColor} 
+            alt={clinicSettings?.softwareName || 'System Logo'}
             className="w-8 h-8 shrink-0" 
           />
           <BrandTitle 
@@ -517,6 +538,22 @@ const MainAppContent: React.FC = () => {
 
           {activeTab === 'settings' && <Settings />}
         </div>
+
+        {/* Website Footer with Powered By Company Branding */}
+        {clinicSettings?.showPoweredBy !== false && (clinicSettings?.poweredByName || clinicSettings?.poweredByLogo) && (
+          <footer className="no-print border-t border-white/50 bg-white/35 backdrop-blur-sm px-5 md:px-8 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+            <span className="text-[11px] font-semibold text-slate-500 truncate max-w-full">
+              {clinicSettings?.clinicName || clinicSettings?.softwareName || 'Dental Care Hub'}
+            </span>
+            <PoweredByBadge
+              poweredByName={clinicSettings?.poweredByName}
+              poweredByLogo={clinicSettings?.poweredByLogo}
+              poweredByUrl={clinicSettings?.poweredByUrl}
+              showPoweredBy={clinicSettings?.showPoweredBy}
+              variant="footer"
+            />
+          </footer>
+        )}
       </main>
 
       {/* Change Password Modal */}

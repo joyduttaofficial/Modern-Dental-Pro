@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { PresetMedicine } from '../types';
-import { BrandLogo } from './BrandLogo';
+import { AppLogo, BrandLogo, BrandTitle, PoweredByBadge } from './BrandLogo';
+import { compressImageToDataUrl, sanitizeExternalUrl, sanitizeImageSrc } from '../utils/imageHelper';
 import { 
   Settings2, 
   User, 
@@ -30,7 +31,13 @@ import {
   FileSpreadsheet,
   FileJson,
   ShieldAlert,
-  Calendar
+  Calendar,
+  Upload,
+  Image as ImageIcon,
+  Globe,
+  X,
+  Building2,
+  AlertCircle
 } from 'lucide-react';
 
 export const Settings: React.FC = () => {
@@ -49,6 +56,7 @@ export const Settings: React.FC = () => {
 
   const [activeSubTab, setActiveSubTab] = useState<'profile' | 'branding' | 'prescriptionStyle' | 'presets' | 'medicines' | 'backup'>('profile');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Form State - Doctor & Clinic
   const [doctorName, setDoctorName] = useState('');
@@ -65,11 +73,20 @@ export const Settings: React.FC = () => {
   const [softwareName, setSoftwareName] = useState('');
   const [softwareSubtitle, setSoftwareSubtitle] = useState('');
   const [softwareLogoType, setSoftwareLogoType] = useState('Stethoscope');
+  const [softwareLogoImage, setSoftwareLogoImage] = useState('');
   const [logoColor, setLogoColor] = useState('blue');
   const [loginTitleBn, setLoginTitleBn] = useState('');
   const [loginTitleEn, setLoginTitleEn] = useState('');
   const [loginSubtitleBn, setLoginSubtitleBn] = useState('');
   const [loginSubtitleEn, setLoginSubtitleEn] = useState('');
+
+  // Form State - Powered By Company Branding
+  const [showPoweredBy, setShowPoweredBy] = useState(true);
+  const [poweredByName, setPoweredByName] = useState('');
+  const [poweredByLogo, setPoweredByLogo] = useState('');
+  const [poweredByUrl, setPoweredByUrl] = useState('');
+  const [uploadingSystemLogo, setUploadingSystemLogo] = useState(false);
+  const [uploadingCompanyLogo, setUploadingCompanyLogo] = useState(false);
 
   // Form State - Prescription Styling
   const [prescriptionThemeColor, setPrescriptionThemeColor] = useState('emerald');
@@ -108,11 +125,17 @@ export const Settings: React.FC = () => {
       setSoftwareName(clinicSettings.softwareName || 'ডেন্টাল ম্যানেজার PRO');
       setSoftwareSubtitle(clinicSettings.softwareSubtitle || 'Dental Care Hub');
       setSoftwareLogoType(clinicSettings.softwareLogoType || 'Stethoscope');
+      setSoftwareLogoImage(clinicSettings.softwareLogoImage || '');
       setLogoColor(clinicSettings.logoColor || 'blue');
       setLoginTitleBn(clinicSettings.loginTitleBn || 'ডেন্টাল ক্লিনিক লগইন পোর্টাল');
       setLoginTitleEn(clinicSettings.loginTitleEn || 'Dental Practice Login Portal');
       setLoginSubtitleBn(clinicSettings.loginSubtitleBn || 'ডিজিটাল পেশেন্ট ও প্রেসক্রিপশন ম্যানেজমেন্ট সিস্টেম');
       setLoginSubtitleEn(clinicSettings.loginSubtitleEn || 'Digital Patient, Prescription & Staff Assistant Hub');
+
+      setShowPoweredBy(clinicSettings.showPoweredBy !== false);
+      setPoweredByName(clinicSettings.poweredByName || '');
+      setPoweredByLogo(clinicSettings.poweredByLogo || '');
+      setPoweredByUrl(clinicSettings.poweredByUrl || '');
 
       setPrescriptionThemeColor(clinicSettings.prescriptionThemeColor || 'emerald');
       setPrescriptionFooterBn(clinicSettings.prescriptionFooterBn || 'পুনরায় আসার সময় এই প্রেসক্রিপশনটি সাথে নিয়ে আসবেন। যেকোনো সমস্যায় যোগাযোগ করুন।');
@@ -121,8 +144,15 @@ export const Settings: React.FC = () => {
   }, [clinicSettings]);
 
   const showSuccess = (msg: string) => {
+    setErrorMsg(null);
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(null), 3500);
+  };
+
+  const showError = (msg: string) => {
+    setSuccessMsg(null);
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(null), 4500);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -151,28 +181,81 @@ export const Settings: React.FC = () => {
     }
   };
 
+  const handleSystemLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingSystemLogo(true);
+    try {
+      const compressed = await compressImageToDataUrl(file, 256);
+      setSoftwareLogoImage(compressed);
+      setErrorMsg(null);
+    } catch (err: any) {
+      showError(err?.message || (language === 'bn' ? 'সিস্টেম লোগো আপলোড করা যায়নি।' : 'Could not process system logo image.'));
+    } finally {
+      setUploadingSystemLogo(false);
+    }
+  };
+
+  const handleCompanyLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingCompanyLogo(true);
+    try {
+      const compressed = await compressImageToDataUrl(file, 160);
+      setPoweredByLogo(compressed);
+      setErrorMsg(null);
+    } catch (err: any) {
+      showError(err?.message || (language === 'bn' ? 'কোম্পানি লোগো আপলোড করা যায়নি।' : 'Could not process company logo image.'));
+    } finally {
+      setUploadingCompanyLogo(false);
+    }
+  };
+
   const handleSaveBranding = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!softwareName) {
-      alert(language === 'bn' ? 'সফটওয়্যার নাম আবশ্যিক!' : 'Software name is required!');
+    if (!softwareName.trim()) {
+      showError(language === 'bn' ? 'সফটওয়্যার নাম আবশ্যিক!' : 'Software name is required!');
+      return;
+    }
+
+    if (softwareLogoImage.trim() && !sanitizeImageSrc(softwareLogoImage)) {
+      showError(language === 'bn' ? 'সিস্টেম লোগোর ইমেজ লিংকটি সঠিক নয় (https:// বা আপলোড ব্যবহার করুন)।' : 'Invalid system logo image URL. Please upload an image or use a valid https:// URL.');
+      return;
+    }
+
+    if (poweredByLogo.trim() && !sanitizeImageSrc(poweredByLogo)) {
+      showError(language === 'bn' ? 'কোম্পানি লোগোর ইমেজ লিংকটি সঠিক নয় (https:// বা আপলোড ব্যবহার করুন)।' : 'Invalid company logo image URL. Please upload an image or use a valid https:// URL.');
+      return;
+    }
+
+    const cleanCompanyUrl = poweredByUrl.trim() ? (sanitizeExternalUrl(poweredByUrl) || '') : '';
+    if (poweredByUrl.trim() && !cleanCompanyUrl) {
+      showError(language === 'bn' ? 'কোম্পানির ওয়েবসাইট লিংকটি সঠিক নয়।' : 'Please enter a valid company website URL.');
       return;
     }
 
     try {
       await updateClinicSettings({
-        softwareName,
-        softwareSubtitle,
+        softwareName: softwareName.trim(),
+        softwareSubtitle: softwareSubtitle.trim(),
         softwareLogoType,
+        softwareLogoImage: sanitizeImageSrc(softwareLogoImage) || '',
         logoColor,
         loginTitleBn,
         loginTitleEn,
         loginSubtitleBn,
-        loginSubtitleEn
+        loginSubtitleEn,
+        showPoweredBy,
+        poweredByName: poweredByName.trim(),
+        poweredByLogo: sanitizeImageSrc(poweredByLogo) || '',
+        poweredByUrl: cleanCompanyUrl
       });
-      showSuccess(language === 'bn' ? 'সফটওয়্যার লোগো ও ব্র্যান্ডিং সেটিংস আপডেট করা হয়েছে!' : 'Software branding settings updated successfully!');
+      showSuccess(language === 'bn' ? 'সফটওয়্যার লোগো ও ব্র্যান্ডিং সেটিংস আপডেট করা হয়েছে!' : 'Software logo & branding settings updated successfully!');
     } catch (err) {
       console.error(err);
-      alert(t('error'));
+      showError(language === 'bn' ? 'ব্র্যান্ডিং সেটিংস সংরক্ষণ করা যায়নি!' : 'Failed to save branding settings.');
     }
   };
 
@@ -460,11 +543,19 @@ export const Settings: React.FC = () => {
           </p>
         </div>
 
-        {successMsg && (
-          <div className="mt-3 md:mt-0 bg-emerald-50 text-emerald-700 border border-emerald-250 font-bold text-xs px-4 py-2 rounded-xl flex items-center space-x-1.5 animate-pulse shadow-sm">
-            <span>✓ {successMsg}</span>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 mt-3 md:mt-0">
+          {successMsg && (
+            <div className="bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs px-4 py-2 rounded-xl flex items-center space-x-1.5 shadow-sm">
+              <span>✓ {successMsg}</span>
+            </div>
+          )}
+          {errorMsg && (
+            <div className="bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs px-4 py-2 rounded-xl flex items-center space-x-1.5 shadow-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {!isDoctor && (
@@ -693,7 +784,7 @@ export const Settings: React.FC = () => {
                 <div>
                   <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
                     <Sparkles className="w-4 h-4 mr-1.5 text-blue-600" />
-                    {language === 'bn' ? '১. সফটওয়্যার টাইটেল ও লোগো কনফিগারেশন' : '1. Software Title & Logo Config'}
+                    {language === 'bn' ? '১. সফটওয়্যার টাইটেল ও সিস্টেম লোগো' : '1. Software Title & System Logo'}
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -723,7 +814,7 @@ export const Settings: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'লোগো আইকন' : 'Logo Icon Style'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিফল্ট লোগো আইকন (ছবি না দিলে)' : 'Fallback Icon Style'}</label>
                       <select
                         disabled={!isDoctor}
                         value={softwareLogoType}
@@ -761,18 +852,98 @@ export const Settings: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Logo Live Preview */}
-                  <div className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center space-x-3 max-w-sm">
-                    <div className="shrink-0">
-                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block mb-1">Live Icon Preview</span>
-                      <div className={`w-10 h-10 ${softwareLogoType === 'ModernPro' ? 'bg-transparent' : getLogoBgClass(logoColor)} rounded-xl flex items-center justify-center text-white ${softwareLogoType === 'ModernPro' ? '' : 'shadow-md'}`}>
-                        {getLogoIconComponent(softwareLogoType)}
+                  {/* Custom System Logo Image Upload / URL */}
+                  <div className="mt-4 p-4 rounded-2xl bg-blue-50/40 border border-blue-100 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                          <ImageIcon className="w-4 h-4 text-blue-600" />
+                          {language === 'bn' ? 'কাস্টম সিস্টেম লোগো আপলোড করুন (Login ও Website)' : 'Custom System Logo Image (Login & Website)'}
+                        </span>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {language === 'bn'
+                            ? 'নিজস্ব PNG/JPG লোগো আপলোড করুন অথবা ছবির URL দিন। এটি লগইন পেজ, সাইডবার এবং ব্রাউজার ট্যাবে দেখাবে।'
+                            : 'Upload your clinic/software logo (PNG, JPG, WebP) or paste an image URL. Displayed on Login page, Website Header, and Browser Tab.'}
+                        </p>
                       </div>
+
+                      {isDoctor && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <label className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer shadow-xs">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {uploadingSystemLogo
+                                ? (language === 'bn' ? 'প্রসেস হচ্ছে...' : 'Uploading...')
+                                : (language === 'bn' ? 'লোগো আপলোড' : 'Upload Logo')}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                              onChange={handleSystemLogoUpload}
+                              disabled={uploadingSystemLogo}
+                              className="hidden"
+                            />
+                          </label>
+
+                          {softwareLogoImage && (
+                            <button
+                              type="button"
+                              onClick={() => setSoftwareLogoImage('')}
+                              className="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{language === 'bn' ? 'মুছুন' : 'Reset'}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
+
                     <div>
-                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block">Brand Preview</span>
-                      <span className="font-extrabold text-sm block text-slate-800">{softwareName || 'ডেন্টাল ম্যানেজার PRO'}</span>
-                      <span className="text-[10px] font-bold text-slate-500 uppercase">{softwareSubtitle || 'Dental Care Hub'}</span>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                        {language === 'bn' ? 'অথবা সিস্টেম লোগো URL (ঐচ্ছিক)' : 'Or System Logo Image URL (Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!isDoctor}
+                        value={softwareLogoImage.startsWith('data:image/') ? '' : softwareLogoImage}
+                        onChange={(e) => setSoftwareLogoImage(e.target.value)}
+                        placeholder={
+                          softwareLogoImage.startsWith('data:image/')
+                            ? (language === 'bn' ? 'আপলোডকৃত কাস্টম লোগো সংযুক্ত আছে (বদলাতে নতুন URL দিন বা মুছুন)' : 'Uploaded logo attached (paste a URL to replace or click Reset)')
+                            : 'https://example.com/system-logo.png'
+                        }
+                        className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Logo Live Preview */}
+                  <div className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center space-x-3.5 max-w-md">
+                    <div className="shrink-0">
+                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block mb-1">
+                        {language === 'bn' ? 'লাইভ প্রিভিউ' : 'Live Logo Preview'}
+                      </span>
+                      <AppLogo
+                        softwareLogoType={softwareLogoType}
+                        softwareLogoImage={softwareLogoImage}
+                        logoColor={logoColor}
+                        alt={softwareName || 'System Logo'}
+                        className="w-12 h-12 shrink-0"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block mb-0.5">
+                        {language === 'bn' ? 'ওয়েবসাইট ও লগইন প্রিভিউ' : 'Website & Login Preview'}
+                      </span>
+                      <BrandTitle
+                        size="md"
+                        showSubtitle={true}
+                        softwareName={softwareName}
+                        softwareSubtitle={softwareSubtitle}
+                        logoColor={logoColor}
+                        language={language}
+                      />
                     </div>
                   </div>
                 </div>
@@ -835,11 +1006,164 @@ export const Settings: React.FC = () => {
                   </div>
                 </div>
 
+                {/* 3. Powered By Company Name & Logo */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <Building2 className="w-4 h-4 mr-1.5 text-teal-600" />
+                    {language === 'bn' ? '৩. পাওয়ার্ড বাই (Powered By) কোম্পানি নাম ও লোগো' : '3. "Powered By" Company Name & Logo'}
+                  </h3>
+
+                  <div className="space-y-4">
+                    <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200/70 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!isDoctor}
+                        checked={showPoweredBy}
+                        onChange={(e) => setShowPoweredBy(e.target.checked)}
+                        className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-slate-800 block">
+                          {language === 'bn'
+                            ? 'লগইন পেজ এবং ওয়েবসাইটের ফুটারে "Powered by" ব্র্যান্ডিং দেখান'
+                            : 'Show "Powered by" company badge on Login Page & Website Footer'}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {language === 'bn'
+                            ? 'চালু থাকলে কোম্পানির নাম ও লোগো লগইন স্ক্রিন এবং মূল ওয়েবসাইটের নিচে দেখাবে।'
+                            : 'When enabled and configured, your company name and logo appear on the Login screen and Website footer.'}
+                        </span>
+                      </div>
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          {language === 'bn' ? 'পাওয়ার্ড বাই কোম্পানির নাম' : 'Powered By Company Name'}
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!isDoctor}
+                          value={poweredByName}
+                          onChange={(e) => setPoweredByName(e.target.value)}
+                          placeholder={language === 'bn' ? 'যেমন: Modern Innovix' : 'e.g. Modern Innovix'}
+                          className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          {language === 'bn' ? 'কোম্পানির ওয়েবসাইট লিংক (ঐচ্ছিক)' : 'Company Website URL (Optional)'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            disabled={!isDoctor}
+                            value={poweredByUrl}
+                            onChange={(e) => setPoweredByUrl(e.target.value)}
+                            placeholder="https://yourcompany.com"
+                            className="w-full pl-8 pr-3 py-2 border border-slate-205 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
+                          />
+                          <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Company Logo Uploader */}
+                    <div className="p-4 rounded-2xl bg-teal-50/40 border border-teal-100 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                            <ImageIcon className="w-4 h-4 text-teal-600" />
+                            {language === 'bn' ? 'কোম্পানির লোগো আপলোড করুন' : 'Powered By Company Logo'}
+                          </span>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {language === 'bn'
+                              ? 'ছোট বর্গাকার PNG/JPG লোগো আপলোড করুন অথবা URL দিন।'
+                              : 'Upload a clean company logo (PNG, JPG, WebP) or enter an image URL.'}
+                          </p>
+                        </div>
+
+                        {isDoctor && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <label className="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer shadow-xs">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>
+                                {uploadingCompanyLogo
+                                  ? (language === 'bn' ? 'প্রসেস হচ্ছে...' : 'Uploading...')
+                                  : (language === 'bn' ? 'কোম্পানি লোগো' : 'Upload Logo')}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                onChange={handleCompanyLogoUpload}
+                                disabled={uploadingCompanyLogo}
+                                className="hidden"
+                              />
+                            </label>
+
+                            {poweredByLogo && (
+                              <button
+                                type="button"
+                                onClick={() => setPoweredByLogo('')}
+                                className="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>{language === 'bn' ? 'মুছুন' : 'Remove'}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          {language === 'bn' ? 'অথবা কোম্পানি লোগো URL (ঐচ্ছিক)' : 'Or Company Logo Image URL (Optional)'}
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!isDoctor}
+                          value={poweredByLogo.startsWith('data:image/') ? '' : poweredByLogo}
+                          onChange={(e) => setPoweredByLogo(e.target.value)}
+                          placeholder={
+                            poweredByLogo.startsWith('data:image/')
+                              ? (language === 'bn' ? 'আপলোডকৃত কোম্পানি লোগো সংযুক্ত আছে' : 'Uploaded company logo attached (paste URL to replace or click Remove)')
+                              : 'https://example.com/company-logo.png'
+                          }
+                          className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-teal-500 bg-white outline-none transition disabled:bg-slate-100"
+                        />
+                      </div>
+
+                      {/* Live Preview of Powered By Badge */}
+                      <div className="pt-2 border-t border-teal-100/70 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                          {language === 'bn' ? 'লগইন ও ওয়েবসাইট প্রিভিউ:' : 'Login & Website Preview:'}
+                        </span>
+                        {showPoweredBy && (poweredByName.trim() || sanitizeImageSrc(poweredByLogo)) ? (
+                          <PoweredByBadge
+                            poweredByName={poweredByName}
+                            poweredByLogo={poweredByLogo}
+                            poweredByUrl={poweredByUrl}
+                            showPoweredBy={showPoweredBy}
+                            variant="preview"
+                          />
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">
+                            {showPoweredBy
+                              ? (language === 'bn' ? 'প্রিভিউ দেখতে কোম্পানির নাম বা লোগো দিন' : 'Enter a company name or upload a logo to preview')
+                              : (language === 'bn' ? 'পাওয়ার্ড বাই ব্যাজ বর্তমানে বন্ধ আছে' : 'Powered by badge is currently hidden')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {isDoctor && (
                   <div className="flex justify-end pt-3">
                     <button
                       type="submit"
-                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow cursor-pointer"
                     >
                       <Save className="w-4 h-4" />
                       <span>{language === 'bn' ? 'ব্র্যান্ডিং সংরক্ষণ করুন' : 'Save Software Branding'}</span>
