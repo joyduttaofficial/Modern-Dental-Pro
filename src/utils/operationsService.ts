@@ -555,6 +555,82 @@ export async function retryNotificationTx(
   return { ...notif, deliveryStatus, deliveryError, retryCount: nextRetry };
 }
 
+export async function deleteNotificationTx(
+  actor: UserProfile | null,
+  notificationId: string
+): Promise<void> {
+  if (!actor || actor.role !== 'admin') {
+    throw new Error('Permission denied: Only Super Admin can delete notifications.');
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const notifRef = doc(db, 'notifications', notificationId);
+      const snap = await tx.get(notifRef);
+      if (!snap.exists()) {
+        throw new Error('Notification not found.');
+      }
+      const existing = snap.data() as ClinicNotification;
+      tx.delete(notifRef);
+
+      appendSystemAuditInTx(tx, {
+        category: 'SYSTEM',
+        action: 'NOTIFICATION_DELETED',
+        entityType: 'notifications',
+        entityId: notificationId,
+        actorId: actor.uid,
+        actorName: actor.name,
+        actorRole: actor.role,
+        branchId: existing.branchId,
+        details: `Super Admin deleted notification "${existing.title}" (${notificationId})`,
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `notifications/${notificationId}`);
+  }
+}
+
+export async function deleteNotificationsBatchTx(
+  actor: UserProfile | null,
+  notificationIds: string[]
+): Promise<number> {
+  if (!actor || actor.role !== 'admin') {
+    throw new Error('Permission denied: Only Super Admin can delete notifications.');
+  }
+
+  const uniqueIds = Array.from(new Set(notificationIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      chunk.forEach((id) => {
+        batch.delete(doc(db, 'notifications', id));
+      });
+      await batch.commit();
+    }
+
+    const auditId = generateDocCode('AUD');
+    await setDoc(doc(db, 'system_audit_logs', auditId), {
+      category: 'SYSTEM',
+      action: 'NOTIFICATION_BULK_DELETED',
+      entityType: 'notifications',
+      entityId: uniqueIds[0],
+      actorId: actor.uid,
+      actorName: actor.name,
+      actorRole: actor.role,
+      details: `Super Admin cleared ${uniqueIds.length} notification(s) from Notifications & Reminder Center`,
+      timestamp: new Date().toISOString(),
+    });
+
+    return uniqueIds.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'notifications');
+  }
+}
+
 // =========================================================================
 // 4. BRANCHES & MULTI-DOCTOR REGISTRATION / MANAGEMENT
 // =========================================================================

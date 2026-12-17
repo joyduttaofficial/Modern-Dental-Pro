@@ -239,6 +239,8 @@ interface AppContextType {
   dispatchClinicNotification: (params: Omit<Parameters<typeof ops.dispatchClinicNotificationTx>[0], 'notificationSettings'>) => Promise<ClinicNotification>;
   retryNotification: (notif: ClinicNotification) => Promise<ClinicNotification>;
   markNotificationRead: (notifId: string) => Promise<void>;
+  deleteNotification: (notificationId: string) => Promise<void>;
+  deleteNotificationsBatch: (notificationIds: string[]) => Promise<number>;
   updateNotificationSettings: (updates: Partial<NotificationSettings>) => Promise<void>;
   createBackupSnapshot: (backupType?: BackupRecord['backupType']) => Promise<{ record: BackupRecord; jsonString: string }>;
   restoreFromBackupJson: (rawJson: string, dryRunOnly: boolean) => Promise<{ valid: boolean; totalDocs: number; collectionCounts: Record<string, number> }>;
@@ -1309,6 +1311,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isReadBy: [...prev, currentUser.uid],
     });
   };
+  const deleteNotification = (notificationId: string) =>
+    ops.deleteNotificationTx(currentUser, notificationId);
+  const deleteNotificationsBatch = (notificationIds: string[]) =>
+    ops.deleteNotificationsBatchTx(currentUser, notificationIds);
   const updateNotificationSettings = (updates: Partial<NotificationSettings>) =>
     ops.updateNotificationSettingsTx(currentUser, updates);
   const createBackupSnapshot = (backupType?: BackupRecord['backupType']) =>
@@ -1423,6 +1429,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dispatchClinicNotification,
       retryNotification,
       markNotificationRead,
+      deleteNotification,
+      deleteNotificationsBatch,
       updateNotificationSettings,
       createBackupSnapshot,
       restoreFromBackupJson,
