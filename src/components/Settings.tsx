@@ -3,6 +3,22 @@ import { useApp } from '../context/AppContext';
 import { PresetMedicine } from '../types';
 import { AppLogo, BrandLogo, BrandTitle, PoweredByBadge } from './BrandLogo';
 import { compressImageToDataUrl, sanitizeExternalUrl, sanitizeImageSrc } from '../utils/imageHelper';
+import {
+  DEFAULT_PAYMENT_METHODS,
+  DEFAULT_TREATMENT_STATUSES,
+  DENTAL_TREATMENT_PRESETS,
+  getConfiguredPaymentMethods,
+  getConfiguredQuickTreatmentPresets,
+  getConfiguredTreatmentStatuses,
+} from '../utils/treatmentPaymentSync';
+import { getEffectivePermissions } from '../utils/clinicalBilling';
+import {
+  PRESCRIPTION_THEMES,
+  PrescriptionHeaderStyle,
+  findDoctorForUser,
+  getPrescriptionThemePalette,
+  resolveDoctorPrescriptionConfig,
+} from '../utils/prescriptionConfig';
 import { 
   Settings2, 
   User, 
@@ -37,13 +53,17 @@ import {
   Globe,
   X,
   Building2,
-  AlertCircle
+  AlertCircle,
+  CreditCard,
+  RotateCcw
 } from 'lucide-react';
 
 export const Settings: React.FC = () => {
   const { 
     clinicSettings, 
     updateClinicSettings, 
+    doctors,
+    updateDoctorProfile,
     language, 
     t, 
     currentUser,
@@ -54,11 +74,51 @@ export const Settings: React.FC = () => {
     prescriptions
   } = useApp();
 
-  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'branding' | 'prescriptionStyle' | 'presets' | 'medicines' | 'backup'>('profile');
+  const [activeSubTab, setActiveSubTab] = useState<'profile' | 'branding' | 'prescriptionStyle' | 'statusMethods' | 'presets' | 'medicines' | 'backup'>('profile');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Form State - Doctor & Clinic
+  const effPerms = getEffectivePermissions(currentUser);
+  const canManageGlobalSettings = Boolean(
+    currentUser?.role === 'admin' ||
+      currentUser?.role === 'clinic_admin' ||
+      effPerms.canManageSettings
+  );
+  const myDoctorProfile = findDoctorForUser(currentUser, doctors);
+  const isDoctorUser = currentUser?.role === 'doctor';
+  const canEditSelectedTarget = Boolean(canManageGlobalSettings || (isDoctorUser && myDoctorProfile));
+  // Legacy alias used across clinic-wide tabs (branding, statusMethods, presets, medicines, backup)
+  const isDoctor = canManageGlobalSettings;
+
+  // Target selector for Per-Doctor Prescription Details & Design
+  const [selectedRxTargetId, setSelectedRxTargetId] = useState<string>(() => {
+    if (myDoctorProfile?.id) return myDoctorProfile.id;
+    return doctors[0]?.id || 'clinic_default';
+  });
+
+  // Ensure doctor-only accounts remain locked to their own profile once doctors finish loading
+  useEffect(() => {
+    if (isDoctorUser && !canManageGlobalSettings) {
+      if (activeSubTab !== 'profile' && activeSubTab !== 'prescriptionStyle') {
+        setActiveSubTab('profile');
+      }
+      if (myDoctorProfile?.id && selectedRxTargetId !== myDoctorProfile.id) {
+        setSelectedRxTargetId(myDoctorProfile.id);
+      }
+    } else if (
+      selectedRxTargetId !== 'clinic_default' &&
+      !doctors.some((d) => d.id === selectedRxTargetId)
+    ) {
+      setSelectedRxTargetId(myDoctorProfile?.id || doctors[0]?.id || 'clinic_default');
+    }
+  }, [isDoctorUser, canManageGlobalSettings, activeSubTab, myDoctorProfile?.id, doctors, selectedRxTargetId]);
+
+  const selectedRxDoctor =
+    selectedRxTargetId === 'clinic_default'
+      ? undefined
+      : doctors.find((d) => d.id === selectedRxTargetId);
+
+  // Form State - Doctor & Clinic Rx Profile
   const [doctorName, setDoctorName] = useState('');
   const [doctorDegree, setDoctorDegree] = useState('');
   const [doctorSpeciality, setDoctorSpeciality] = useState('');
@@ -90,6 +150,7 @@ export const Settings: React.FC = () => {
 
   // Form State - Prescription Styling
   const [prescriptionThemeColor, setPrescriptionThemeColor] = useState('emerald');
+  const [prescriptionHeaderStyle, setPrescriptionHeaderStyle] = useState<PrescriptionHeaderStyle>('classic');
   const [prescriptionFooterBn, setPrescriptionFooterBn] = useState('');
   const [prescriptionFooterEn, setPrescriptionFooterEn] = useState('');
 
@@ -98,6 +159,11 @@ export const Settings: React.FC = () => {
   const [newDiagnosis, setNewDiagnosis] = useState('');
   const [newAdvice, setNewAdvice] = useState('');
   const [newCategory, setNewCategory] = useState('');
+  const [newTreatmentStatus, setNewTreatmentStatus] = useState('');
+  const [newPaymentMethod, setNewPaymentMethod] = useState('');
+  const [newQuickPresetEn, setNewQuickPresetEn] = useState('');
+  const [newQuickPresetBn, setNewQuickPresetBn] = useState('');
+  const [newQuickPresetCost, setNewQuickPresetCost] = useState('');
 
   // Add Preset Medicine States
   const [newMedName, setNewMedName] = useState('');
@@ -106,22 +172,27 @@ export const Settings: React.FC = () => {
   const [newMedInstructions, setNewMedInstructions] = useState('After meal');
   const [newMedCategory, setNewMedCategory] = useState('');
 
-  const isDoctor = currentUser?.role === 'admin' ||
-                   (currentUser?.permissions?.canManageSettings ?? (currentUser?.role === 'doctor'));
+  // Sync per-doctor (or clinic default) prescription profile & design fields
+  useEffect(() => {
+    const resolved = resolveDoctorPrescriptionConfig(selectedRxDoctor, clinicSettings);
+    setDoctorName(resolved.displayName);
+    setDoctorDegree(resolved.degree);
+    setDoctorSpeciality(resolved.speciality);
+    setDoctorReg(resolved.reg);
+    setClinicName(resolved.chamberName);
+    setClinicAddress(resolved.chamberAddress);
+    setClinicPhone(resolved.chamberPhone);
+    setDoctorSignature(resolved.signature);
+    setDefaultVisitFee(resolved.consultationFee);
+    setPrescriptionThemeColor(resolved.themeColor);
+    setPrescriptionHeaderStyle(resolved.headerStyle);
+    setPrescriptionFooterBn(resolved.footerBn);
+    setPrescriptionFooterEn(resolved.footerEn);
+  }, [selectedRxDoctor, clinicSettings]);
 
-  // Sync state with clinicSettings when it loads or changes
+  // Sync global software branding state with clinicSettings
   useEffect(() => {
     if (clinicSettings) {
-      setDoctorName(clinicSettings.doctorName || '');
-      setDoctorDegree(clinicSettings.doctorDegree || '');
-      setDoctorSpeciality(clinicSettings.doctorSpeciality || '');
-      setDoctorReg(clinicSettings.doctorReg || '');
-      setClinicName(clinicSettings.clinicName || '');
-      setClinicAddress(clinicSettings.clinicAddress || '');
-      setClinicPhone(clinicSettings.clinicPhone || '');
-      setDoctorSignature(clinicSettings.doctorSignature || '');
-      setDefaultVisitFee(clinicSettings.defaultVisitFee !== undefined ? clinicSettings.defaultVisitFee : 500);
-
       setSoftwareName(clinicSettings.softwareName || 'ডেন্টাল ম্যানেজার PRO');
       setSoftwareSubtitle(clinicSettings.softwareSubtitle || 'Dental Care Hub');
       setSoftwareLogoType(clinicSettings.softwareLogoType || 'Stethoscope');
@@ -136,10 +207,6 @@ export const Settings: React.FC = () => {
       setPoweredByName(clinicSettings.poweredByName || '');
       setPoweredByLogo(clinicSettings.poweredByLogo || '');
       setPoweredByUrl(clinicSettings.poweredByUrl || '');
-
-      setPrescriptionThemeColor(clinicSettings.prescriptionThemeColor || 'emerald');
-      setPrescriptionFooterBn(clinicSettings.prescriptionFooterBn || 'পুনরায় আসার সময় এই প্রেসক্রিপশনটি সাথে নিয়ে আসবেন। যেকোনো সমস্যায় যোগাযোগ করুন।');
-      setPrescriptionFooterEn(clinicSettings.prescriptionFooterEn || 'Please bring this prescription on your next visit. In case of emergency, contact doctor.');
     }
   }, [clinicSettings]);
 
@@ -157,27 +224,46 @@ export const Settings: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!doctorName || !clinicName) {
-      alert(language === 'bn' ? 'ডক্টরের নাম ও ক্লিনিকের নাম আবশ্যিক!' : 'Doctor and Clinic name are required!');
+    if (!doctorName.trim() || !clinicName.trim()) {
+      showError(language === 'bn' ? 'ডক্টরের নাম ও ক্লিনিকের নাম আবশ্যিক!' : 'Doctor and Clinic name are required!');
       return;
     }
 
     try {
-      await updateClinicSettings({
-        doctorName,
-        doctorDegree,
-        doctorSpeciality,
-        doctorReg,
-        clinicName,
-        clinicAddress,
-        clinicPhone,
-        doctorSignature,
-        defaultVisitFee: Number(defaultVisitFee)
-      });
-      showSuccess(language === 'bn' ? 'ডক্টর ও চেম্বার প্রোফাইল সফলভাবে আপডেট করা হয়েছে!' : 'Doctor and chamber settings updated successfully!');
-    } catch (err) {
+      if (selectedRxDoctor) {
+        await updateDoctorProfile(selectedRxDoctor.id, {
+          prescriptionDisplayName: doctorName.trim(),
+          prescriptionDegree: doctorDegree.trim(),
+          prescriptionSpeciality: doctorSpeciality.trim(),
+          prescriptionReg: doctorReg.trim(),
+          prescriptionChamberName: clinicName.trim(),
+          prescriptionChamberAddress: clinicAddress.trim(),
+          prescriptionChamberPhone: clinicPhone.trim(),
+          signatureStamp: doctorSignature.trim(),
+          consultationFee: Math.max(0, Number(defaultVisitFee) || 0),
+        });
+        showSuccess(
+          language === 'bn'
+            ? `${selectedRxDoctor.fullName} এর প্রেসক্রিপশন ও চেম্বার তথ্য সংরক্ষণ করা হয়েছে!`
+            : `Prescription details saved for ${selectedRxDoctor.fullName}!`
+        );
+      } else {
+        await updateClinicSettings({
+          doctorName: doctorName.trim(),
+          doctorDegree: doctorDegree.trim(),
+          doctorSpeciality: doctorSpeciality.trim(),
+          doctorReg: doctorReg.trim(),
+          clinicName: clinicName.trim(),
+          clinicAddress: clinicAddress.trim(),
+          clinicPhone: clinicPhone.trim(),
+          doctorSignature: doctorSignature.trim(),
+          defaultVisitFee: Math.max(0, Number(defaultVisitFee) || 0),
+        });
+        showSuccess(language === 'bn' ? 'ডিফল্ট ডক্টর ও চেম্বার প্রোফাইল আপডেট করা হয়েছে!' : 'Default doctor and chamber settings updated!');
+      }
+    } catch (err: any) {
       console.error(err);
-      alert(t('error'));
+      showError(err?.message || t('error'));
     }
   };
 
@@ -262,15 +348,29 @@ export const Settings: React.FC = () => {
   const handleSavePrescriptionStyle = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await updateClinicSettings({
-        prescriptionThemeColor,
-        prescriptionFooterBn,
-        prescriptionFooterEn
-      });
-      showSuccess(language === 'bn' ? 'প্রেসক্রিপশন ডিজাইন ও কালার থিম আপডেট করা হয়েছে!' : 'Prescription theme and footer successfully updated!');
-    } catch (err) {
+      if (selectedRxDoctor) {
+        await updateDoctorProfile(selectedRxDoctor.id, {
+          prescriptionThemeColor,
+          prescriptionHeaderStyle,
+          prescriptionFooterBn,
+          prescriptionFooterEn,
+        });
+        showSuccess(
+          language === 'bn'
+            ? `${selectedRxDoctor.fullName} এর প্রেসক্রিপশন ডিজাইন ও থিম আপডেট করা হয়েছে!`
+            : `Prescription design & theme updated for ${selectedRxDoctor.fullName}!`
+        );
+      } else {
+        await updateClinicSettings({
+          prescriptionThemeColor,
+          prescriptionFooterBn,
+          prescriptionFooterEn
+        });
+        showSuccess(language === 'bn' ? 'ডিফল্ট প্রেসক্রিপশন ডিজাইন ও কালার থিম আপডেট করা হয়েছে!' : 'Default prescription theme and footer updated!');
+      }
+    } catch (err: any) {
       console.error(err);
-      alert(t('error'));
+      showError(err?.message || t('error'));
     }
   };
 
@@ -310,7 +410,7 @@ export const Settings: React.FC = () => {
   const handleAddPresetMedicine = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMedName.trim()) {
-      alert(language === 'bn' ? 'ওষুধের নাম লিখুন!' : 'Please enter medicine name!');
+      showError(language === 'bn' ? 'ওষুধের নাম লিখুন!' : 'Please enter medicine name!');
       return;
     }
 
@@ -356,6 +456,170 @@ export const Settings: React.FC = () => {
   const handleDeletePresetMedicine = async (idx: number) => {
     const updated = (clinicSettings?.presetMedicines || []).filter((_, i) => i !== idx);
     await updateClinicSettings({ presetMedicines: updated });
+  };
+
+  // Treatment Statuses & Payment Methods Helpers
+  const activeTreatmentStatuses = getConfiguredTreatmentStatuses(clinicSettings);
+  const activePaymentMethods = getConfiguredPaymentMethods(clinicSettings);
+
+  const handleAddTreatmentStatus = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = newTreatmentStatus.trim();
+    if (!trimmed) {
+      showError(language === 'bn' ? 'স্ট্যাটাসের নাম লিখুন!' : 'Please enter a status name!');
+      return;
+    }
+    if (activeTreatmentStatuses.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+      showError(language === 'bn' ? 'এই স্ট্যাটাসটি ইতিমধ্যে রয়েছে!' : 'This treatment status already exists!');
+      return;
+    }
+    try {
+      const updated = [...activeTreatmentStatuses, trimmed];
+      await updateClinicSettings({ treatmentStatuses: updated });
+      setNewTreatmentStatus('');
+      showSuccess(language === 'bn' ? 'নতুন ট্রিটমেন্ট স্ট্যাটাস যোগ করা হয়েছে!' : 'Treatment status added!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleDeleteTreatmentStatus = async (idx: number) => {
+    if (activeTreatmentStatuses.length <= 1) {
+      showError(language === 'bn' ? 'অন্তত ১টি ট্রিটমেন্ট স্ট্যাটাস থাকতে হবে!' : 'At least one treatment status must remain!');
+      return;
+    }
+    try {
+      const updated = activeTreatmentStatuses.filter((_, i) => i !== idx);
+      await updateClinicSettings({ treatmentStatuses: updated });
+      showSuccess(language === 'bn' ? 'ট্রিটমেন্ট স্ট্যাটাস মুছে ফেলা হয়েছে!' : 'Treatment status removed!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleResetTreatmentStatuses = async () => {
+    try {
+      await updateClinicSettings({ treatmentStatuses: DEFAULT_TREATMENT_STATUSES });
+      showSuccess(language === 'bn' ? 'ডিফল্ট ট্রিটমেন্ট স্ট্যাটাস রিসেট করা হয়েছে!' : 'Treatment statuses reset to defaults!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleAddPaymentMethod = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = newPaymentMethod.trim();
+    if (!trimmed) {
+      showError(language === 'bn' ? 'পেমেন্ট মেথডের নাম লিখুন!' : 'Please enter a payment method name!');
+      return;
+    }
+    if (activePaymentMethods.some((m) => m.toLowerCase() === trimmed.toLowerCase())) {
+      showError(language === 'bn' ? 'এই পেমেন্ট মেথডটি ইতিমধ্যে রয়েছে!' : 'This payment method already exists!');
+      return;
+    }
+    try {
+      const updated = [...activePaymentMethods, trimmed];
+      await updateClinicSettings({ paymentMethods: updated });
+      setNewPaymentMethod('');
+      showSuccess(language === 'bn' ? 'নতুন পেমেন্ট মেথড যোগ করা হয়েছে!' : 'Payment method added!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleDeletePaymentMethod = async (idx: number) => {
+    if (activePaymentMethods.length <= 1) {
+      showError(language === 'bn' ? 'অন্তত ১টি পেমেন্ট মেথড থাকতে হবে!' : 'At least one payment method must remain!');
+      return;
+    }
+    try {
+      const updated = activePaymentMethods.filter((_, i) => i !== idx);
+      await updateClinicSettings({ paymentMethods: updated });
+      showSuccess(language === 'bn' ? 'পেমেন্ট মেথড মুছে ফেলা হয়েছে!' : 'Payment method removed!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleResetPaymentMethods = async () => {
+    try {
+      await updateClinicSettings({ paymentMethods: DEFAULT_PAYMENT_METHODS });
+      showSuccess(language === 'bn' ? 'ডিফল্ট পেমেন্ট মেথড রিসেট করা হয়েছে!' : 'Payment methods reset to defaults!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const activeQuickTreatmentPresets = getConfiguredQuickTreatmentPresets(clinicSettings);
+
+  const handleAddQuickTreatmentPreset = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const enTrimmed = newQuickPresetEn.trim();
+    const bnTrimmed = newQuickPresetBn.trim();
+    const primaryLabel = enTrimmed || bnTrimmed;
+    if (!primaryLabel) {
+      showError(language === 'bn' ? 'ট্রিটমেন্টের নাম লিখুন!' : 'Please enter a treatment preset name!');
+      return;
+    }
+
+    const finalEn = enTrimmed || bnTrimmed;
+    const finalBn = bnTrimmed || enTrimmed;
+    const duplicate = activeQuickTreatmentPresets.some(
+      (p) =>
+        p.en.trim().toLowerCase() === finalEn.toLowerCase() ||
+        p.bn.trim().toLowerCase() === finalBn.toLowerCase()
+    );
+    if (duplicate) {
+      showError(language === 'bn' ? 'এই ট্রিটমেন্ট প্রিসেটটি ইতিমধ্যে রয়েছে!' : 'This quick treatment preset already exists!');
+      return;
+    }
+
+    const costNum = Math.max(0, Number(newQuickPresetCost) || 0);
+    const newPreset = {
+      id: `qp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      en: finalEn,
+      bn: finalBn,
+      defaultCost: costNum,
+    };
+
+    try {
+      const updated = [...activeQuickTreatmentPresets, newPreset];
+      await updateClinicSettings({ quickTreatmentPresets: updated });
+      setNewQuickPresetEn('');
+      setNewQuickPresetBn('');
+      setNewQuickPresetCost('');
+      showSuccess(language === 'bn' ? 'নতুন কুইক ট্রিটমেন্ট প্রিসেট যোগ করা হয়েছে!' : 'Quick treatment preset added!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleDeleteQuickTreatmentPreset = async (idx: number) => {
+    try {
+      const updated = activeQuickTreatmentPresets.filter((_, i) => i !== idx);
+      await updateClinicSettings({ quickTreatmentPresets: updated });
+      showSuccess(language === 'bn' ? 'কুইক ট্রিটমেন্ট প্রিসেট মুছে ফেলা হয়েছে!' : 'Quick treatment preset deleted!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
+  };
+
+  const handleResetQuickTreatmentPresets = async () => {
+    try {
+      await updateClinicSettings({ quickTreatmentPresets: DENTAL_TREATMENT_PRESETS });
+      showSuccess(language === 'bn' ? 'ডিফল্ট কুইক ট্রিটমেন্ট প্রিসেট রিসেট করা হয়েছে!' : 'Quick treatment presets reset to defaults!');
+    } catch (err) {
+      console.error(err);
+      showError(t('error'));
+    }
   };
 
   // Icon Preview helper
@@ -450,7 +714,7 @@ export const Settings: React.FC = () => {
       showSuccess(language === 'bn' ? 'রোগীদের তালিকা CSV ফাইলটি ডাউনলোড হয়েছে!' : 'Patients list downloaded as CSV successfully!');
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+      showError(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
     }
   };
 
@@ -461,7 +725,7 @@ export const Settings: React.FC = () => {
       showSuccess(language === 'bn' ? 'রোগীদের তালিকা JSON ফাইলটি ডাউনলোড হয়েছে!' : 'Patients list downloaded as JSON successfully!');
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+      showError(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
     }
   };
 
@@ -486,7 +750,7 @@ export const Settings: React.FC = () => {
       showSuccess(language === 'bn' ? 'লেনদেনের তথ্য CSV ফাইলটি ডাউনলোড হয়েছে!' : 'Financial records downloaded as CSV successfully!');
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+      showError(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
     }
   };
 
@@ -497,7 +761,7 @@ export const Settings: React.FC = () => {
       showSuccess(language === 'bn' ? 'লেনদেনের তথ্য JSON ফাইলটি ডাউনলোড হয়েছে!' : 'Financial records downloaded as JSON successfully!');
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
+      showError(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Export failed!');
     }
   };
 
@@ -522,7 +786,7 @@ export const Settings: React.FC = () => {
       showSuccess(language === 'bn' ? 'সম্পূর্ণ সফটওয়্যার ব্যাকআপ JSON ডাউনলোড হয়েছে!' : 'Full clinical database backup JSON downloaded successfully!');
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Full export failed!');
+      showError(language === 'bn' ? 'এক্সপোর্ট করতে সমস্যা হয়েছে!' : 'Full export failed!');
     }
   };
 
@@ -558,9 +822,9 @@ export const Settings: React.FC = () => {
         </div>
       </div>
 
-      {!isDoctor && (
+      {!canEditSelectedTarget && (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs font-semibold text-amber-800 mb-6 flex items-center space-x-2">
-          <span>⚠️ {language === 'bn' ? 'বিজ্ঞপ্তি: সেটিংস কাস্টমাইজেশন শুধুমাত্র ডাক্তার, এডমিন এবং অনুমতিপ্রাপ্ত সহকারী স্টাফদের জন্য সংরক্ষিত।' : 'Notice: Customization of settings and templates is restricted to Doctors/Admins and authorized Assistant staff.'}</span>
+          <span>⚠️ {language === 'bn' ? 'বিজ্ঞপ্তি: সেটিংস কাস্টমাইজেশন শুধুমাত্র ডাক্তার, এডমিন এবং অনুমতিপ্রাপ্ত সহকারী স্টাফদের জন্য সংরক্ষিত।' : 'Notice: Customization of settings and templates is restricted to Doctors/Admins and authorized staff.'}</span>
         </div>
       )}
 
@@ -570,64 +834,85 @@ export const Settings: React.FC = () => {
         {/* Navigation Rail / Sidebar Tabs */}
         <div className="space-y-1.5 lg:col-span-1">
           <button
+            type="button"
             onClick={() => setActiveSubTab('profile')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
               activeSubTab === 'profile' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
             }`}
           >
-            <User className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'ডক্টরের চেম্বার প্রোফাইল' : 'Chamber & Doctor Profile'}</span>
+            <User className="w-4.5 h-4.5 shrink-0" />
+            <span>{language === 'bn' ? 'ডক্টরের প্রেসক্রিপশন তথ্য' : 'Doctor Rx Profile'}</span>
           </button>
 
           <button
-            onClick={() => setActiveSubTab('branding')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
-              activeSubTab === 'branding' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
-            }`}
-          >
-            <Sparkles className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'সফটওয়্যার ও লগইন পেজ' : 'Branding & Login Page'}</span>
-          </button>
-
-          <button
+            type="button"
             onClick={() => setActiveSubTab('prescriptionStyle')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
+            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
               activeSubTab === 'prescriptionStyle' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
             }`}
           >
-            <Palette className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'প্রেসক্রিপশন ডিজাইন ও কালার' : 'Prescription Theme Note'}</span>
+            <Palette className="w-4.5 h-4.5 shrink-0" />
+            <span>{language === 'bn' ? 'প্রেসক্রিপশন ডিজাইন ও কালার' : 'Doctor Rx Design & Theme'}</span>
           </button>
 
-          <button
-            onClick={() => setActiveSubTab('presets')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
-              activeSubTab === 'presets' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
-            }`}
-          >
-            <ListPlus className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'লক্ষণ, রোগ ও উপদেশ প্রিসেট' : 'Diagnostic Rx Presets'}</span>
-          </button>
+          {canManageGlobalSettings && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('branding')}
+                className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
+                  activeSubTab === 'branding' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+                }`}
+              >
+                <Sparkles className="w-4.5 h-4.5 shrink-0" />
+                <span>{language === 'bn' ? 'সফটওয়্যার ও লগইন পেজ' : 'Branding & Login Page'}</span>
+              </button>
 
-          <button
-            onClick={() => setActiveSubTab('medicines')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
-              activeSubTab === 'medicines' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
-            }`}
-          >
-            <Pill className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'ওষুধ ক্যাটালগ ও ক্যাটাগরি' : 'Rx Medicines Directory'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('statusMethods')}
+                className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
+                  activeSubTab === 'statusMethods' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+                }`}
+              >
+                <CreditCard className="w-4.5 h-4.5 shrink-0" />
+                <span>{language === 'bn' ? 'স্ট্যাটাস, মেথড ও ট্রিটমেন্ট প্রিসেট' : 'Status, Methods & Presets'}</span>
+              </button>
 
-          <button
-            onClick={() => setActiveSubTab('backup')}
-            className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition ${
-              activeSubTab === 'backup' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
-            }`}
-          >
-            <Database className="w-4.5 h-4.5" />
-            <span>{language === 'bn' ? 'ব্যাকআপ ও ডাটা এক্সপোর্ট' : 'Backup & Export Data'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('presets')}
+                className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
+                  activeSubTab === 'presets' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+                }`}
+              >
+                <ListPlus className="w-4.5 h-4.5 shrink-0" />
+                <span>{language === 'bn' ? 'লক্ষণ, রোগ ও উপদেশ প্রিসেট' : 'Diagnostic Rx Presets'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('medicines')}
+                className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
+                  activeSubTab === 'medicines' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+                }`}
+              >
+                <Pill className="w-4.5 h-4.5 shrink-0" />
+                <span>{language === 'bn' ? 'ওষুধ ক্যাটালগ ও ক্যাটাগরি' : 'Rx Medicines Directory'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('backup')}
+                className={`w-full text-left px-4 py-3 rounded-xl font-bold text-xs flex items-center space-x-2.5 transition cursor-pointer ${
+                  activeSubTab === 'backup' ? 'bg-blue-600 text-white shadow shadow-blue-100' : 'bg-white/40 border border-white/50 text-slate-650 hover:bg-white hover:text-slate-800'
+                }`}
+              >
+                <Database className="w-4.5 h-4.5 shrink-0" />
+                <span>{language === 'bn' ? 'ব্যাকআপ ও ডাটা এক্সপোর্ট' : 'Backup & Export Data'}</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Content Pane */}
@@ -636,21 +921,57 @@ export const Settings: React.FC = () => {
           {/* TAB 1: Doctor and Chamber Profiles */}
           {activeSubTab === 'profile' && (
             <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm space-y-6">
+              {/* Per-Doctor Target Switcher */}
+              <div className="bg-blue-50/70 border border-blue-200/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-extrabold text-blue-900 uppercase tracking-wider block">
+                    {language === 'bn' ? 'কোন ডক্টরের প্রেসক্রিপশন তথ্য এডিট করবেন?' : 'Select Doctor for Prescription Letterhead'}
+                  </span>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    {selectedRxDoctor
+                      ? (language === 'bn'
+                          ? `${selectedRxDoctor.fullName} (${selectedRxDoctor.doctorCode}) এর নিজস্ব প্রেসক্রিপশন তথ্য ও স্বাক্ষর এডিট করছেন।`
+                          : `Editing custom prescription details for ${selectedRxDoctor.fullName} (${selectedRxDoctor.doctorCode}).`)
+                      : (language === 'bn'
+                          ? 'সকল ডক্টরের জন্য ডিফল্ট ক্লিনিক টেমপ্লেট এডিট করছেন।'
+                          : 'Editing clinic default fallback template used when a doctor has no custom override.')}
+                  </p>
+                </div>
+                <select
+                  aria-label="Select Doctor for Prescription Profile"
+                  disabled={isDoctorUser && !canManageGlobalSettings}
+                  value={selectedRxTargetId}
+                  onChange={(e) => setSelectedRxTargetId(e.target.value)}
+                  className="border border-blue-200 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 min-w-[230px] disabled:bg-slate-100"
+                >
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.fullName} ({d.specialization})
+                    </option>
+                  ))}
+                  {canManageGlobalSettings && (
+                    <option value="clinic_default">
+                      {language === 'bn' ? 'ক্লিনিক ডিফল্ট (সকল ডক্টরের ব্যাকআপ)' : 'Clinic Default (Fallback)'}
+                    </option>
+                  )}
+                </select>
+              </div>
+
               <form onSubmit={handleSaveProfile} className="space-y-6">
                 
                 {/* Doctor details */}
                 <div>
                   <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
                     <User className="w-4 h-4 mr-1.5 text-blue-600" />
-                    {language === 'bn' ? '১. ডক্টরের শিক্ষাগত ও প্রেসক্রিপশন তথ্য' : '1. Clinician Registry Data'}
+                    {language === 'bn' ? '১. ডক্টরের শিক্ষাগত ও প্রেসক্রিপশন তথ্য' : '1. Doctor Prescription Header Details'}
                   </h3>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডক্টরের পুরো নাম' : 'Doctor Name (Full)'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'প্রেসক্রিপশনে ডক্টরের নাম' : 'Doctor Display Name on Rx'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={doctorName}
                         onChange={(e) => setDoctorName(e.target.value)}
                         placeholder="e.g. Dr. Ashraful Islam"
@@ -658,10 +979,10 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিগ্রী / শিক্ষাগত যোগ্যতা' : 'Degree qualifications'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিগ্রী / শিক্ষাগত যোগ্যতা' : 'Degree Qualifications'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={doctorDegree}
                         onChange={(e) => setDoctorDegree(e.target.value)}
                         placeholder="e.g. BDS (Dhaka University)"
@@ -669,21 +990,21 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডেন্টাল স্পেশালিটি / স্লোগান' : 'Clinical Specialty Description'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডেন্টাল স্পেশালিটি / পদবি' : 'Clinical Specialty Description'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={doctorSpeciality}
                         onChange={(e) => setDoctorSpeciality(e.target.value)}
-                        placeholder="e.g. Oral & Dental Surgeon • Dental Specialist"
+                        placeholder="e.g. Oral & Dental Surgeon • Endodontist"
                         className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-white outline-none transition disabled:bg-slate-100"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'বিএমডিসি নিবন্ধন নম্বর (BMDC Reg No)' : 'Clinical Registration / Reg No'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'বিএমডিসি নিবন্ধন নম্বর (BMDC Reg No)' : 'Registration / BMDC Reg No'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={doctorReg}
                         onChange={(e) => setDoctorReg(e.target.value)}
                         placeholder="e.g. 12589"
@@ -691,10 +1012,10 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ডিফল্ট ডেইলী ভিজিট ফি (টাকা ৳)' : 'Default Daily Visit Fee (৳)'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ভিজিট / কনসালটেশন ফি (টাকা ৳)' : 'Consultation Fee (৳)'}</label>
                       <input
                         type="number"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={defaultVisitFee}
                         onChange={(e) => setDefaultVisitFee(Number(e.target.value))}
                         placeholder="e.g. 500"
@@ -709,7 +1030,7 @@ export const Settings: React.FC = () => {
                 <div>
                   <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
                     <MapPin className="w-4 h-4 mr-1.5 text-blue-600" />
-                    {language === 'bn' ? '২. ক্লিনিক বিবরণ ও চেম্বারের লেটারহেড' : '2. Clinic letterhead info'}
+                    {language === 'bn' ? '২. চেম্বার / ক্লিনিকের বিবরণ (প্রেসক্রিপশন হেডার)' : '2. Chamber / Clinic Letterhead Info'}
                   </h3>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -717,7 +1038,7 @@ export const Settings: React.FC = () => {
                       <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ক্লিনিক বা চেম্বারের নাম' : 'Chamber Name'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={clinicName}
                         onChange={(e) => setClinicName(e.target.value)}
                         placeholder="e.g. Hasimukh Dental Clinic"
@@ -725,10 +1046,10 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'ক্লিনিকের সংক্ষিপ্ত ঠিকানা' : 'Clinic Address'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'চেম্বারের সংক্ষিপ্ত ঠিকানা' : 'Chamber Address'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={clinicAddress}
                         onChange={(e) => setClinicAddress(e.target.value)}
                         placeholder="e.g. Dhanmondi-32, Dhaka, Bangladesh"
@@ -736,10 +1057,10 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'যোগাযোগ / হটলাইন নাম্বার' : 'Contact Phone / Hotline'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'সিরিয়াল / হটলাইন নাম্বার' : 'Appointment Phone / Hotline'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={clinicPhone}
                         onChange={(e) => setClinicPhone(e.target.value)}
                         placeholder="e.g. +8801700000000"
@@ -747,10 +1068,10 @@ export const Settings: React.FC = () => {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'অনুমোদিত সীল সই বা ডক্টরের স্বাক্ষরের লেখা' : 'Default Signature Stamp Footer Text'}</label>
+                      <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'অনুমোদিত সীল সই বা ডক্টরের স্বাক্ষরের লেখা' : 'Signature Stamp Footer Text'}</label>
                       <input
                         type="text"
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         value={doctorSignature}
                         onChange={(e) => setDoctorSignature(e.target.value)}
                         placeholder="e.g. Dr. Ashraful Islam, MDS Dentist"
@@ -760,14 +1081,18 @@ export const Settings: React.FC = () => {
                   </div>
                 </div>
 
-                {isDoctor && (
+                {canEditSelectedTarget && (
                   <div className="flex justify-end pt-3">
                     <button
                       type="submit"
-                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow cursor-pointer"
                     >
                       <Save className="w-4 h-4" />
-                      <span>{language === 'bn' ? 'সংরক্ষণ ও আপডেট করুন' : 'Save Profiles & Header'}</span>
+                      <span>
+                        {selectedRxDoctor
+                          ? (language === 'bn' ? `${selectedRxDoctor.fullName} এর তথ্য সংরক্ষণ করুন` : `Save ${selectedRxDoctor.fullName} Rx Details`)
+                          : (language === 'bn' ? 'সংরক্ষণ ও আপডেট করুন' : 'Save Profiles & Header')}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1177,6 +1502,42 @@ export const Settings: React.FC = () => {
           {/* TAB 3: Prescription Styling & Design */}
           {activeSubTab === 'prescriptionStyle' && (
             <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm space-y-6">
+              {/* Per-Doctor Target Switcher */}
+              <div className="bg-blue-50/70 border border-blue-200/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-extrabold text-blue-900 uppercase tracking-wider block">
+                    {language === 'bn' ? 'কোন ডক্টরের প্রেসক্রিপশন ডিজাইন বদলাবেন?' : 'Select Doctor for Prescription Design'}
+                  </span>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    {selectedRxDoctor
+                      ? (language === 'bn'
+                          ? `${selectedRxDoctor.fullName} এর জন্য আলাদা কালার, লেআউট স্টাইল এবং ফুটার নোট সেট করুন।`
+                          : `Customize color palette, header layout, and footer note for ${selectedRxDoctor.fullName}.`)
+                      : (language === 'bn'
+                          ? 'ডিফল্ট ক্লিনিক প্রেসক্রিপশন ডিজাইন সেট করুন।'
+                          : 'Editing clinic default prescription theme & footer.')}
+                  </p>
+                </div>
+                <select
+                  aria-label="Select Doctor for Prescription Design"
+                  disabled={isDoctorUser && !canManageGlobalSettings}
+                  value={selectedRxTargetId}
+                  onChange={(e) => setSelectedRxTargetId(e.target.value)}
+                  className="border border-blue-200 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 min-w-[230px] disabled:bg-slate-100"
+                >
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.fullName} ({d.specialization})
+                    </option>
+                  ))}
+                  {canManageGlobalSettings && (
+                    <option value="clinic_default">
+                      {language === 'bn' ? 'ক্লিনিক ডিফল্ট (সকল ডক্টরের ব্যাকআপ)' : 'Clinic Default (Fallback)'}
+                    </option>
+                  )}
+                </select>
+              </div>
+
               <form onSubmit={handleSavePrescriptionStyle} className="space-y-6">
                 
                 <div>
@@ -1188,28 +1549,19 @@ export const Settings: React.FC = () => {
                   <div className="space-y-3">
                     <label className="block text-[11px] font-semibold text-slate-500">{language === 'bn' ? 'প্রেসক্রিপশন প্যাডের কালার প্যালেট বেছে নিন' : 'Select color scheme for patient prescription output'}</label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {[
-                        { id: 'emerald', label: 'Emerald Green', bg: 'bg-emerald-600', text: 'text-emerald-800' },
-                        { id: 'blue', label: 'Classic Blue', bg: 'bg-blue-600', text: 'text-blue-800' },
-                        { id: 'indigo', label: 'Indigo Purple', bg: 'bg-indigo-600', text: 'text-indigo-800' },
-                        { id: 'violet', label: 'Bright Violet', bg: 'bg-violet-600', text: 'text-violet-800' },
-                        { id: 'slate', label: 'Corporate Slate', bg: 'bg-slate-600', text: 'text-slate-800' },
-                        { id: 'rose', label: 'Crimson Rose', bg: 'bg-rose-600', text: 'text-rose-800' },
-                        { id: 'teal', label: 'Ocean Teal', bg: 'bg-teal-600', text: 'text-teal-800' },
-                        { id: 'purple', label: 'Orchid Purple', bg: 'bg-purple-600', text: 'text-purple-800' },
-                      ].map((scheme) => (
+                      {Object.values(PRESCRIPTION_THEMES).map((scheme) => (
                         <button
                           key={scheme.id}
                           type="button"
-                          disabled={!isDoctor}
+                          disabled={!canEditSelectedTarget}
                           onClick={() => setPrescriptionThemeColor(scheme.id)}
-                          className={`p-3 rounded-2xl text-left border transition flex items-center space-x-2 ${
+                          className={`p-3 rounded-2xl text-left border transition flex items-center space-x-2 cursor-pointer ${
                             prescriptionThemeColor === scheme.id
                               ? 'border-blue-500 bg-blue-50/55 ring-2 ring-blue-500/10 font-bold'
-                              : 'border-slate-200 bg-white hover:border-slate-350'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
                           }`}
                         >
-                          <span className={`w-4 h-4 rounded-full ${scheme.bg} shrink-0 block`} />
+                          <span className={`w-4 h-4 rounded-full ${scheme.swatchBg} shrink-0 block`} />
                           <span className="text-[11px] text-slate-700 truncate">{scheme.label}</span>
                         </button>
                       ))}
@@ -1217,18 +1569,60 @@ export const Settings: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Header Design Style Selector */}
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
+                    <Sparkles className="w-4 h-4 mr-1.5 text-blue-600" />
+                    {language === 'bn' ? '২. লেটারহেড ডিজাইন স্টাইল' : '2. Letterhead Layout Design'}
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      {
+                        id: 'classic' as PrescriptionHeaderStyle,
+                        title: language === 'bn' ? 'ক্লাসিক স্প্লিট' : 'Classic Split',
+                        desc: language === 'bn' ? 'বামে ডক্টর, ডানে চেম্বার তথ্য' : 'Doctor left, chamber right',
+                      },
+                      {
+                        id: 'modern' as PrescriptionHeaderStyle,
+                        title: language === 'bn' ? 'মডার্ন ব্যানার' : 'Modern Banner',
+                        desc: language === 'bn' ? 'রঙিন হেডার ব্যানার সহ আধুনিক প্যাড' : 'Colored top header banner',
+                      },
+                      {
+                        id: 'centered' as PrescriptionHeaderStyle,
+                        title: language === 'bn' ? 'সেন্টার্ড ক্লিনিক্যাল' : 'Centered Header',
+                        desc: language === 'bn' ? 'মাঝখানে বড় চেম্বার ও ডক্টর তথ্য' : 'Centered hospital-style pad',
+                      },
+                    ].map((layout) => (
+                      <button
+                        key={layout.id}
+                        type="button"
+                        disabled={!canEditSelectedTarget}
+                        onClick={() => setPrescriptionHeaderStyle(layout.id)}
+                        className={`p-3.5 rounded-2xl text-left border transition cursor-pointer ${
+                          prescriptionHeaderStyle === layout.id
+                            ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/15'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-slate-800">{layout.title}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{layout.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Footer notes */}
                 <div>
                   <h3 className="text-xs font-extrabold text-slate-700/80 uppercase tracking-widest flex items-center mb-4 border-b border-slate-100 pb-1">
                     <FileText className="w-4 h-4 mr-1.5 text-blue-600" />
-                    {language === 'bn' ? '২. প্রেসক্রিপশন ফুটারে রোগীর প্রতি বার্তা / নোট' : '2. Patient Prescription Footer Message'}
+                    {language === 'bn' ? '৩. প্রেসক্রিপশন ফুটারে রোগীর প্রতি বার্তা / নোট' : '3. Patient Prescription Footer Message'}
                   </h3>
 
                   <div className="space-y-4">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'প্যাডের ফুটার বার্তা (বাংলা)' : 'Footer Note (Bengali)'}</label>
                       <textarea
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         rows={2}
                         value={prescriptionFooterBn}
                         onChange={(e) => setPrescriptionFooterBn(e.target.value)}
@@ -1240,7 +1634,7 @@ export const Settings: React.FC = () => {
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 mb-1">{language === 'bn' ? 'প্যাডের ফুটার বার্তা (ইংরেজি)' : 'Footer Note (English)'}</label>
                       <textarea
-                        disabled={!isDoctor}
+                        disabled={!canEditSelectedTarget}
                         rows={2}
                         value={prescriptionFooterEn}
                         onChange={(e) => setPrescriptionFooterEn(e.target.value)}
@@ -1251,72 +1645,376 @@ export const Settings: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Live Color Layout Mock Preview */}
-                <div className="border border-slate-150 rounded-2xl p-4 bg-white space-y-3">
-                  <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block">Interactive Rx Pad Layout Preview</span>
-                  
-                  <div className="border border-slate-200 rounded-xl p-3 bg-white space-y-3">
-                    <div className={`flex justify-between items-start border-b-2 ${getPrescriptionThemeDetails(prescriptionThemeColor).border} pb-2`}>
-                      <div>
-                        <div className={`font-bold text-xs ${getPrescriptionThemeDetails(prescriptionThemeColor).text}`}>{doctorName || 'Dr. Ashraful Islam'}</div>
-                        <div className="text-[9px] text-slate-500">BDS • Dental Surgeon</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-extrabold text-[10px] text-slate-700">{clinicName || 'Hasimukh Dental Care'}</div>
-                        <div className="text-[8px] text-slate-400">Dhanmondi, Dhaka</div>
-                      </div>
-                    </div>
-                    
-                    <div className="grid grid-cols-4 gap-2 text-[9px] min-h-[50px]">
-                      <div className="col-span-1 border-r border-slate-100 pr-1 space-y-2">
-                        <div>
-                          <div className="font-bold text-slate-700">Symptoms:</div>
-                          <div className="text-slate-400 leading-tight">Tooth pain, swollen gums</div>
-                        </div>
-                        <div>
-                          <div className="font-bold text-slate-700">Diagnosis:</div>
-                          <div className={`p-1 rounded text-[8px] leading-tight font-semibold ${getPrescriptionThemeDetails(prescriptionThemeColor).light} text-slate-600`}>Dental Caries</div>
-                        </div>
-                      </div>
-                      <div className="col-span-3 pl-1">
-                        <div className={`font-bold ${getPrescriptionThemeDetails(prescriptionThemeColor).text} text-[10px] border-b border-slate-100 pb-0.5 mb-1.5`}>℞ Medicines</div>
-                        <div className="space-y-1">
-                          <div className="flex justify-between font-semibold">
-                            <span>1. Cap. Amoxicillin 500mg</span>
-                            <span className="text-[8px] italic text-slate-400">1+1+1 (After meal)</span>
+                {/* Live Color & Layout Preview */}
+                {(() => {
+                  const previewPalette = getPrescriptionThemePalette(prescriptionThemeColor);
+                  return (
+                    <div className="border border-slate-200 rounded-2xl p-4 bg-white space-y-3">
+                      <span className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 block">
+                        Interactive Rx Pad Preview ({doctorName || 'Doctor'})
+                      </span>
+                      
+                      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white space-y-3 p-3">
+                        {prescriptionHeaderStyle === 'modern' ? (
+                          <div className={`${previewPalette.bannerBg} text-white rounded-xl p-3 flex justify-between items-start`}>
+                            <div>
+                              <div className="font-extrabold text-xs">{doctorName || 'Dr. Ashraful Islam'}</div>
+                              <div className="text-[9px] text-white/85">{doctorDegree || 'BDS'} {doctorSpeciality ? `• ${doctorSpeciality}` : ''}</div>
+                              {doctorReg && <div className="text-[8px] text-white/75">Reg: {doctorReg}</div>}
+                            </div>
+                            <div className="text-right">
+                              <div className="font-extrabold text-[10px]">{clinicName || 'Hasimukh Dental Care'}</div>
+                              <div className="text-[8px] text-white/80">{clinicAddress || 'Dhanmondi, Dhaka'}</div>
+                            </div>
                           </div>
-                          <div className="flex justify-between font-semibold">
-                            <span>2. Tab. Ace 500mg</span>
-                            <span className="text-[8px] italic text-slate-400">1+0+1 (If pain)</span>
+                        ) : prescriptionHeaderStyle === 'centered' ? (
+                          <div className={`text-center border-b-2 ${previewPalette.border} pb-2 space-y-0.5`}>
+                            <div className="font-extrabold text-[11px] text-slate-800">{clinicName || 'Hasimukh Dental Care'}</div>
+                            <div className={`font-extrabold text-xs ${previewPalette.text}`}>{doctorName || 'Dr. Ashraful Islam'}</div>
+                            <div className="text-[9px] text-slate-500">{doctorDegree || 'BDS'} {doctorSpeciality ? `• ${doctorSpeciality}` : ''}</div>
+                            <div className="text-[8px] text-slate-400">{clinicAddress || 'Dhaka'} {clinicPhone ? `• ${clinicPhone}` : ''}</div>
+                          </div>
+                        ) : (
+                          <div className={`flex justify-between items-start border-b-2 ${previewPalette.border} pb-2`}>
+                            <div>
+                              <div className={`font-bold text-xs ${previewPalette.text}`}>{doctorName || 'Dr. Ashraful Islam'}</div>
+                              <div className="text-[9px] text-slate-500">{doctorDegree || 'BDS'} {doctorSpeciality ? `• ${doctorSpeciality}` : ''}</div>
+                              {doctorReg && <div className="text-[8px] text-slate-400">Reg: {doctorReg}</div>}
+                            </div>
+                            <div className="text-right">
+                              <div className="font-extrabold text-[10px] text-slate-700">{clinicName || 'Hasimukh Dental Care'}</div>
+                              <div className="text-[8px] text-slate-400">{clinicAddress || 'Dhanmondi, Dhaka'}</div>
+                            </div>
+                          </div>
+                        )}
+                        
+                        <div className="grid grid-cols-4 gap-2 text-[9px] min-h-[50px]">
+                          <div className="col-span-1 border-r border-slate-100 pr-1 space-y-2">
+                            <div>
+                              <div className="font-bold text-slate-700">Symptoms:</div>
+                              <div className="text-slate-400 leading-tight">Tooth pain, swollen gums</div>
+                            </div>
+                            <div>
+                              <div className="font-bold text-slate-700">Diagnosis:</div>
+                              <div className={`p-1 rounded text-[8px] leading-tight font-semibold ${previewPalette.lightBg} text-slate-600`}>Dental Caries</div>
+                            </div>
+                          </div>
+                          <div className="col-span-3 pl-1">
+                            <div className={`font-bold ${previewPalette.text} text-[10px] border-b border-slate-100 pb-0.5 mb-1.5`}>℞ Medicines</div>
+                            <div className="space-y-1">
+                              <div className="flex justify-between font-semibold">
+                                <span>1. Cap. Amoxicillin 500mg</span>
+                                <span className="text-[8px] italic text-slate-400">1+1+1 (After meal)</span>
+                              </div>
+                              <div className="flex justify-between font-semibold">
+                                <span>2. Tab. Ace 500mg</span>
+                                <span className="text-[8px] italic text-slate-400">1+0+1 (If pain)</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-slate-100 pt-1.5 flex justify-between items-end text-[7px] text-slate-400">
+                          <div>
+                            <div>{language === 'bn' ? prescriptionFooterBn : prescriptionFooterEn}</div>
+                            <div className="mt-0.5">Powered by {softwareName || 'ডেন্টাল ম্যানেজার PRO'}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="border-t border-slate-300 w-24 pt-0.5 text-center">{doctorSignature || doctorName || 'Doctor Sign'}</div>
                           </div>
                         </div>
                       </div>
                     </div>
+                  );
+                })()}
 
-                    <div className="border-t border-slate-100 pt-1.5 flex justify-between items-end text-[7px] text-slate-400">
-                      <div>
-                        <div>{language === 'bn' ? prescriptionFooterBn : prescriptionFooterEn}</div>
-                        <div className="mt-0.5">Powered by {softwareName || 'ডেন্টাল ম্যানেজার PRO'}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="border-t border-slate-300 w-16 pt-0.5 text-center">{doctorSignature || 'Doctor Sign'}</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {isDoctor && (
+                {canEditSelectedTarget && (
                   <div className="flex justify-end pt-3">
                     <button
                       type="submit"
-                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow"
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition flex items-center space-x-1.5 shadow cursor-pointer"
                     >
                       <Save className="w-4 h-4" />
-                      <span>{language === 'bn' ? 'ডিজাইন কাস্টমাইজেশন সংরক্ষণ করুন' : 'Save Prescription Style'}</span>
+                      <span>
+                        {selectedRxDoctor
+                          ? (language === 'bn' ? `${selectedRxDoctor.fullName} এর ডিজাইন সংরক্ষণ করুন` : `Save ${selectedRxDoctor.fullName} Design`)
+                          : (language === 'bn' ? 'ডিজাইন কাস্টমাইজেশন সংরক্ষণ করুন' : 'Save Prescription Style')}
+                      </span>
                     </button>
                   </div>
                 )}
               </form>
+            </div>
+          )}
+
+          {/* TAB: Treatment Status, Payment Methods & Quick Treatment Presets */}
+          {activeSubTab === 'statusMethods' && (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {language === 'bn' ? 'ট্রিটমেন্ট স্ট্যাটাস, পেমেন্ট মেথড ও কুইক ট্রিটমেন্ট প্রিসেট' : 'Treatment Status, Payment Methods & Quick Treatment Presets'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {language === 'bn'
+                    ? 'এখান থেকে ট্রিটমেন্ট স্ট্যাটাস, পেমেন্ট মেথড এবং কুইক ট্রিটমেন্ট প্রিসেট যোগ বা ডিলিট করুন। সেভ করার সাথে সাথেই ট্রিটমেন্ট, রোগীর প্রোফাইল এবং পেমেন্ট স্ক্রিনে তা দেখাবে।'
+                    : 'Add or delete treatment statuses, payment methods, and quick treatment presets. Changes apply immediately across Treatments, Patient Profiles, and Billing screens.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Treatment Statuses Manager */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                        <CheckSquare className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span>{language === 'bn' ? 'ট্রিটমেন্ট স্ট্যাটাস তালিকা' : 'Treatment Statuses'}</span>
+                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">({activeTreatmentStatuses.length})</span>
+                      </h4>
+                    </div>
+                    {isDoctor && (
+                      <button
+                        type="button"
+                        onClick={handleResetTreatmentStatuses}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-blue-700 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{language === 'bn' ? 'ডিফল্ট' : 'Reset'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {isDoctor && (
+                    <form onSubmit={handleAddTreatmentStatus} className="flex items-center gap-2">
+                      <input
+                        id="input-new-treatment-status"
+                        type="text"
+                        value={newTreatmentStatus}
+                        onChange={(e) => setNewTreatmentStatus(e.target.value)}
+                        placeholder={language === 'bn' ? 'নতুন স্ট্যাটাস (যেমন: Lab Pending, Follow-up)' : 'New status (e.g. Lab Pending, Follow-up)'}
+                        className="flex-1 min-w-0 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500 bg-slate-50 focus:bg-white outline-none transition"
+                      />
+                      <button
+                        id="btn-add-treatment-status"
+                        type="submit"
+                        className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{language === 'bn' ? 'যোগ করুন' : 'Add'}</span>
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="border border-slate-200 rounded-xl bg-slate-50/40 max-h-[300px] overflow-y-auto divide-y divide-slate-200/70">
+                    {activeTreatmentStatuses.map((st, idx) => {
+                      const isCompletedKey = st.trim().toLowerCase() === 'completed';
+                      return (
+                        <div key={`${st}-${idx}`} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs bg-white hover:bg-slate-50 transition">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-slate-800 truncate">{st}</span>
+                            {isCompletedKey && (
+                              <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
+                                ({language === 'bn' ? 'সম্পন্ন' : 'Marks Done'})
+                              </span>
+                            )}
+                          </div>
+                          {isDoctor && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTreatmentStatus(idx)}
+                              disabled={activeTreatmentStatuses.length <= 1}
+                              className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                              title={language === 'bn' ? 'স্ট্যাটাস মুছে ফেলুন' : 'Delete status'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Payment Methods Manager */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                        <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{language === 'bn' ? 'পেমেন্ট মেথড তালিকা' : 'Payment Methods'}</span>
+                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">({activePaymentMethods.length})</span>
+                      </h4>
+                    </div>
+                    {isDoctor && (
+                      <button
+                        type="button"
+                        onClick={handleResetPaymentMethods}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-emerald-700 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{language === 'bn' ? 'ডিফল্ট' : 'Reset'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {isDoctor && (
+                    <form onSubmit={handleAddPaymentMethod} className="flex items-center gap-2">
+                      <input
+                        id="input-new-payment-method"
+                        type="text"
+                        value={newPaymentMethod}
+                        onChange={(e) => setNewPaymentMethod(e.target.value)}
+                        placeholder={language === 'bn' ? 'নতুন মেথড (যেমন: Rocket, Upay, Cheque)' : 'New method (e.g. Rocket, Upay, Cheque)'}
+                        className="flex-1 min-w-0 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 bg-slate-50 focus:bg-white outline-none transition"
+                      />
+                      <button
+                        id="btn-add-payment-method"
+                        type="submit"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{language === 'bn' ? 'যোগ করুন' : 'Add'}</span>
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="border border-slate-200 rounded-xl bg-slate-50/40 max-h-[300px] overflow-y-auto divide-y divide-slate-200/70">
+                    {activePaymentMethods.map((method, idx) => (
+                      <div key={`${method}-${idx}`} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs bg-white hover:bg-slate-50 transition">
+                        <span className="font-bold text-slate-800 truncate">{method}</span>
+                        {isDoctor && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePaymentMethod(idx)}
+                            disabled={activePaymentMethods.length <= 1}
+                            className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                            title={language === 'bn' ? 'পেমেন্ট মেথড মুছে ফেলুন' : 'Delete payment method'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Treatment Presets Manager */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                      <Tag className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>{language === 'bn' ? 'কুইক ট্রিটমেন্ট প্রিসেট তালিকা' : 'Quick Treatment Presets'}</span>
+                      <span className="text-[11px] font-mono text-slate-500 tabular-nums">({activeQuickTreatmentPresets.length})</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {language === 'bn'
+                        ? 'নতুন ট্রিটমেন্ট যোগ করার সময় ১ ক্লিকে নাম ও ডিফল্ট ফি বসানোর শর্টকাট বাটন।'
+                        : 'One-click treatment shortcuts with default fees shown when adding treatments.'}
+                    </p>
+                  </div>
+                  {isDoctor && (
+                    <button
+                      id="btn-reset-quick-treatment-presets"
+                      type="button"
+                      onClick={handleResetQuickTreatmentPresets}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-indigo-700 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{language === 'bn' ? 'ডিফল্ট' : 'Reset'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {isDoctor && (
+                  <form onSubmit={handleAddQuickTreatmentPreset} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-5">
+                      <input
+                        id="input-new-quick-preset-en"
+                        type="text"
+                        value={newQuickPresetEn}
+                        onChange={(e) => setNewQuickPresetEn(e.target.value)}
+                        placeholder={language === 'bn' ? 'ট্রিটমেন্ট নাম (ইংরেজি, যেমন: Teeth Whitening)' : 'Treatment Name (e.g. Teeth Whitening)'}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 bg-slate-50 focus:bg-white outline-none transition"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <input
+                        id="input-new-quick-preset-bn"
+                        type="text"
+                        value={newQuickPresetBn}
+                        onChange={(e) => setNewQuickPresetBn(e.target.value)}
+                        placeholder={language === 'bn' ? 'বাংলা নাম (ঐচ্ছিক)' : 'Bangla Label (Optional)'}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 bg-slate-50 focus:bg-white outline-none transition"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <input
+                        id="input-new-quick-preset-cost"
+                        type="number"
+                        min="0"
+                        value={newQuickPresetCost}
+                        onChange={(e) => setNewQuickPresetCost(e.target.value)}
+                        placeholder={language === 'bn' ? 'ফি (৳)' : 'Fee (৳)'}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold tabular-nums focus:ring-2 focus:ring-indigo-500 bg-slate-50 focus:bg-white outline-none transition"
+                      />
+                    </div>
+                    <div className="sm:col-span-1 flex">
+                      <button
+                        id="btn-add-quick-treatment-preset"
+                        type="submit"
+                        className="w-full bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 transition whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4 shrink-0" />
+                        <span className="sm:hidden lg:inline">{language === 'bn' ? 'যোগ' : 'Add'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="border border-slate-200 rounded-xl bg-slate-50/40 max-h-[340px] overflow-y-auto divide-y divide-slate-200/70">
+                  {activeQuickTreatmentPresets.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                      {language === 'bn'
+                        ? 'কোনো কুইক ট্রিটমেন্ট প্রিসেট নেই। উপরে থেকে নতুন যোগ করুন অথবা ডিফল্ট রিসেট করুন।'
+                        : 'No quick treatment presets configured. Add one above or click Reset to restore defaults.'}
+                    </div>
+                  ) : (
+                    activeQuickTreatmentPresets.map((preset, idx) => (
+                      <div
+                        key={`${preset.id}-${idx}`}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white hover:bg-slate-50 transition"
+                      >
+                        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-bold text-slate-800">{preset.en}</span>
+                          {preset.bn && preset.bn !== preset.en && (
+                            <>
+                              <span className="text-slate-300">·</span>
+                              <span className="text-slate-600 font-medium">{preset.bn}</span>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="font-mono font-bold text-slate-700 tabular-nums text-xs">
+                            ৳{Number(preset.defaultCost || 0).toLocaleString()}
+                          </span>
+                          {isDoctor && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuickTreatmentPreset(idx)}
+                              className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer shrink-0"
+                              title={language === 'bn' ? 'প্রিসেট মুছে ফেলুন' : 'Delete preset'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

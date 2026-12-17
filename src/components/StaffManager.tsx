@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { UserProfile, UserPermissions } from '../types';
+import { UserProfile, UserPermissions, UserRole } from '../types';
+import { getEffectivePermissions } from '../utils/clinicalBilling';
+import { ModalPortal } from './ModalPortal';
 import {
   Shield,
   Trash2,
@@ -20,7 +22,8 @@ import {
   CheckCircle2,
   Pencil,
   AlertTriangle,
-  ShieldOff
+  ShieldOff,
+  Building2
 } from 'lucide-react';
 
 const ALL_RESTRICTED_PERMISSIONS: UserPermissions = {
@@ -30,7 +33,24 @@ const ALL_RESTRICTED_PERMISSIONS: UserPermissions = {
   canManagePrescriptions: false,
   canManageStaff: false,
   canManageTransactions: false,
-  canManageSettings: false
+  canManageSettings: false,
+  canViewClinicalLogs: false,
+  canRecordPayments: false,
+  canVerifyPayments: false,
+  canApproveDiscountsWaivers: false,
+  canManageRefunds: false,
+  canViewFinancialReports: false,
+  canViewAuditLogs: false,
+  canManageDoctors: false,
+  canManageDoctorSchedules: false,
+  canManageCommissions: false,
+  canManageRoomsChairs: false,
+  canManageEquipmentMaintenance: false,
+  canManagePharmacy: false,
+  canManageBranches: false,
+  canOverrideScheduling: false,
+  canManageSystemAdmin: false,
+  canViewConfidentialClinicalNotes: false
 };
 
 const ALL_GRANTED_PERMISSIONS: UserPermissions = {
@@ -40,12 +60,62 @@ const ALL_GRANTED_PERMISSIONS: UserPermissions = {
   canManagePrescriptions: true,
   canManageStaff: true,
   canManageTransactions: true,
-  canManageSettings: true
+  canManageSettings: true,
+  canViewClinicalLogs: true,
+  canRecordPayments: true,
+  canVerifyPayments: true,
+  canApproveDiscountsWaivers: true,
+  canManageRefunds: true,
+  canViewFinancialReports: true,
+  canViewAuditLogs: true,
+  canManageDoctors: true,
+  canManageDoctorSchedules: true,
+  canManageCommissions: true,
+  canManageRoomsChairs: true,
+  canManageEquipmentMaintenance: true,
+  canManagePharmacy: true,
+  canManageBranches: true,
+  canOverrideScheduling: true,
+  canManageSystemAdmin: true,
+  canViewConfidentialClinicalNotes: true
 };
+
+const getPresetForRole = (role: UserRole): UserPermissions => {
+  return getEffectivePermissions({
+    uid: 'preset_probe',
+    name: 'Preset',
+    email: 'preset@clinic.local',
+    role,
+    isActive: true,
+    createdAt: '',
+    permissions: {} as UserPermissions,
+  });
+};
+
+const EXTRA_OPERATIONAL_PERMS: [keyof UserPermissions, string, string][] = [
+  ['canViewClinicalLogs', 'ক্লিনিক্যাল লগ ভিউ', 'Clinical Logs & History'],
+  ['canViewConfidentialClinicalNotes', 'গোপন ক্লিনিক্যাল নোট দেখা', 'View Confidential Clinical Notes'],
+  ['canRecordPayments', 'পেমেন্ট এন্ট্রি', 'Record Payments'],
+  ['canVerifyPayments', 'পেমেন্ট ভেরিফিকেশন', 'Verify & Clear Payments'],
+  ['canApproveDiscountsWaivers', 'ডিসকাউন্ট ও মওকুফ', 'Discounts & Waivers'],
+  ['canManageRefunds', 'রিফান্ড ব্যবস্থাপনা', 'Manage Refunds'],
+  ['canViewFinancialReports', 'আর্থিক রিপোর্ট ভিউ', 'Financial Reports'],
+  ['canViewAuditLogs', 'অডিট লগ ভিউ', 'View Audit Trail'],
+  ['canManageDoctors', 'ডক্টর ম্যানেজমেন্ট', 'Manage Doctors'],
+  ['canManageDoctorSchedules', 'শিডিউল ও ছুটি ম্যানেজ', 'Doctor Schedules & Leave'],
+  ['canManageCommissions', 'কমিশন ও বেতন হিসাব', 'Commissions & Payouts'],
+  ['canManageRoomsChairs', 'রুম ও ডেন্টাল চেয়ার', 'Rooms & Dental Chairs'],
+  ['canManageEquipmentMaintenance', 'ইকুইপমেন্ট ও মেইনটেন্যান্স', 'Equipment & Maintenance'],
+  ['canManageBranches', 'শাখা (Branch) পরিচালনা', 'Manage Branches'],
+  ['canOverrideScheduling', 'সিডিউল কনফ্লিক্ট ওভাররাইড', 'Override Schedule Conflicts'],
+  ['canManageSystemAdmin', 'সিস্টেম অ্যাডমিন ও ব্যাকআপ', 'System Admin & Backups'],
+];
 
 export const StaffManager: React.FC = () => {
   const {
     staffUsers,
+    branches,
+    patients,
     addStaffUser,
     updateStaffUser,
     deleteStaffUser,
@@ -62,7 +132,10 @@ export const StaffManager: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(true);
-  const [selectedRole, setSelectedRole] = useState<'admin' | 'doctor' | 'assistant'>('assistant');
+  const [selectedRole, setSelectedRole] = useState<UserRole>('assistant');
+  const [selectedBranchId, setSelectedBranchId] = useState('branch_main');
+  const [selectedAllowedBranchIds, setSelectedAllowedBranchIds] = useState<string[]>(['branch_main']);
+  const [selectedLinkedPatientId, setSelectedLinkedPatientId] = useState('');
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -91,7 +164,10 @@ export const StaffManager: React.FC = () => {
   const [editName, setEditName] = useState('');
   const [editDesignation, setEditDesignation] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editRole, setEditRole] = useState<'admin' | 'doctor' | 'assistant'>('assistant');
+  const [editRole, setEditRole] = useState<UserRole>('assistant');
+  const [editBranchId, setEditBranchId] = useState('branch_main');
+  const [editAllowedBranchIds, setEditAllowedBranchIds] = useState<string[]>(['branch_main']);
+  const [editLinkedPatientId, setEditLinkedPatientId] = useState('');
   const [editError, setEditError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
 
@@ -102,19 +178,11 @@ export const StaffManager: React.FC = () => {
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Default permissions for assistant account
-  const [permissions, setPermissions] = useState<UserPermissions>({
-    canManagePatients: true,
-    canManageAppointments: true,
-    canManageTreatments: false,
-    canManagePrescriptions: false,
-    canManageStaff: false,
-    canManageTransactions: false,
-    canManageSettings: false
-  });
+  const [permissions, setPermissions] = useState<UserPermissions>(getPresetForRole('assistant'));
 
   const canAccessStaffManager =
     currentUser?.role === 'admin' ||
-    (currentUser?.role === 'doctor' && currentUser?.permissions?.canManageStaff);
+    Boolean(getEffectivePermissions(currentUser).canManageStaff);
 
   const staffLoginUrl = `${window.location.origin}${window.location.pathname}?portal=staff`;
 
@@ -238,6 +306,9 @@ export const StaffManager: React.FC = () => {
         designation: designation.trim(),
         email: cleanEmail,
         role: selectedRole,
+        branchId: selectedBranchId || 'branch_main',
+        allowedBranchIds: selectedAllowedBranchIds.length > 0 ? selectedAllowedBranchIds : [selectedBranchId || 'branch_main'],
+        linkedPatientId: selectedRole === 'patient' ? selectedLinkedPatientId || undefined : undefined,
         isActive: true,
         mustChangePassword,
         permissions,
@@ -259,15 +330,10 @@ export const StaffManager: React.FC = () => {
       setPassword('');
       setMustChangePassword(true);
       setSelectedRole('assistant');
-      setPermissions({
-        canManagePatients: true,
-        canManageAppointments: true,
-        canManageTreatments: false,
-        canManagePrescriptions: false,
-        canManageStaff: false,
-        canManageTransactions: false,
-        canManageSettings: false
-      });
+      setSelectedBranchId('branch_main');
+      setSelectedAllowedBranchIds(['branch_main']);
+      setSelectedLinkedPatientId('');
+      setPermissions(getPresetForRole('assistant'));
     } catch (err: any) {
       console.error(err);
       setFormError(err?.message || (language === 'bn' ? 'ইউজার তৈরি করতে সমস্যা হয়েছে!' : 'Failed to create user!'));
@@ -282,6 +348,13 @@ export const StaffManager: React.FC = () => {
     setEditDesignation(user.designation || '');
     setEditEmail(user.email);
     setEditRole(user.role);
+    setEditBranchId(user.branchId || 'branch_main');
+    setEditAllowedBranchIds(
+      user.allowedBranchIds && user.allowedBranchIds.length > 0
+        ? user.allowedBranchIds
+        : [user.branchId || 'branch_main']
+    );
+    setEditLinkedPatientId(user.linkedPatientId || '');
     setEditError('');
   };
 
@@ -301,7 +374,10 @@ export const StaffManager: React.FC = () => {
         name: editName.trim(),
         designation: editDesignation.trim(),
         email: editEmail.toLowerCase().trim(),
-        role: editRole
+        role: editRole,
+        branchId: editBranchId || 'branch_main',
+        allowedBranchIds: editAllowedBranchIds.length > 0 ? editAllowedBranchIds : [editBranchId || 'branch_main'],
+        linkedPatientId: editRole === 'patient' ? editLinkedPatientId || undefined : undefined
       });
       setEditUser(null);
       showTempSuccess(language === 'bn' ? 'ইউজারের তথ্য আপডেট করা হয়েছে!' : 'User details updated successfully!');
@@ -577,39 +653,91 @@ export const StaffManager: React.FC = () => {
                   id="st-role"
                   value={selectedRole}
                   onChange={(e) => {
-                    const role = e.target.value as 'admin' | 'doctor' | 'assistant';
+                    const role = e.target.value as UserRole;
                     setSelectedRole(role);
-                    if (role === 'admin') {
-                      setPermissions({ ...ALL_GRANTED_PERMISSIONS });
-                    } else if (role === 'doctor') {
-                      setPermissions({
-                        canManagePatients: true,
-                        canManageAppointments: true,
-                        canManageTreatments: true,
-                        canManagePrescriptions: true,
-                        canManageStaff: false,
-                        canManageTransactions: true,
-                        canManageSettings: true
-                      });
-                    } else {
-                      setPermissions({
-                        canManagePatients: true,
-                        canManageAppointments: true,
-                        canManageTreatments: false,
-                        canManagePrescriptions: false,
-                        canManageStaff: false,
-                        canManageTransactions: false,
-                        canManageSettings: false
-                      });
-                    }
+                    setPermissions(getPresetForRole(role));
                   }}
                   className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none transition cursor-pointer"
                 >
                   <option value="assistant">{language === 'bn' ? 'সহকারী (Assistant Staff)' : 'Assistant Staff'}</option>
+                  <option value="receptionist">{language === 'bn' ? 'রিসেপশনিস্ট / ফ্রন্ট ডেস্ক' : 'Receptionist / Front Desk'}</option>
+                  <option value="accountant">{language === 'bn' ? 'অ্যাকাউন্ট্যান্ট (পেমেন্ট ভেরিফায়ার)' : 'Accountant (Payment Verifier)'}</option>
                   <option value="doctor">{language === 'bn' ? 'ডক্টর (Chamber Doctor)' : 'Chamber Doctor'}</option>
+                  <option value="maintenance_manager">{language === 'bn' ? 'মেইনটেন্যান্স ম্যানেজার' : 'Maintenance Manager'}</option>
+                  <option value="technician">{language === 'bn' ? 'টেকনিশিয়ান / ইঞ্জিনিয়ার' : 'Technician'}</option>
+                  <option value="patient">{language === 'bn' ? 'পেশেন্ট পোর্টাল অ্যাকাউন্ট' : 'Patient Portal'}</option>
+                  <option value="clinic_admin">{language === 'bn' ? 'ক্লিনিক অ্যাডমিন' : 'Clinic Admin'}</option>
                   <option value="admin">{language === 'bn' ? 'সুপার অ্যাডমিন (Super Admin)' : 'Super Admin'}</option>
                 </select>
               </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  {language === 'bn' ? 'প্রাথমিক শাখা (Primary Branch)' : 'Primary Branch'}
+                </label>
+                <select
+                  value={selectedBranchId}
+                  onChange={(e) => {
+                    const b = e.target.value;
+                    setSelectedBranchId(b);
+                    if (!selectedAllowedBranchIds.includes(b)) {
+                      setSelectedAllowedBranchIds((prev) => [...prev, b]);
+                    }
+                  }}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none cursor-pointer"
+                >
+                  {branches.length === 0 ? (
+                    <option value="branch_main">Main Branch</option>
+                  ) : (
+                    branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.branchCode})</option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {selectedRole === 'patient' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    {language === 'bn' ? 'রোগীর প্রোফাইল লিংক করুন *' : 'Link Patient Record *'}
+                  </label>
+                  <select
+                    required
+                    value={selectedLinkedPatientId}
+                    onChange={(e) => setSelectedLinkedPatientId(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none cursor-pointer"
+                  >
+                    <option value="">-- Select Patient --</option>
+                    {patients.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name} ({p.patientCode || p.phone})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {branches.length > 1 && (
+                <div className="md:col-span-2 bg-slate-50 border border-slate-100 rounded-xl p-3">
+                  <span className="block text-[11px] font-bold text-slate-600 mb-2">
+                    {language === 'bn' ? 'অনুমোদিত শাখাসমূহ (Allowed Branches)' : 'Allowed Branches Access'}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {branches.map((b) => (
+                      <label key={b.id} className="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedAllowedBranchIds.includes(b.id)}
+                          onChange={(e) =>
+                            setSelectedAllowedBranchIds((prev) =>
+                              e.target.checked ? [...prev, b.id] : prev.filter((id) => id !== b.id)
+                            )
+                          }
+                        />
+                        <span>{b.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="md:col-span-2">
                 <div className="flex justify-between items-center mb-1">
@@ -755,6 +883,88 @@ export const StaffManager: React.FC = () => {
                     className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                   />
                 </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'ক্লিনিক্যাল ট্রিটমেন্ট লগ ও ইতিহাস দেখতে পারবে' : 'Can View Clinical Logs & History'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canViewClinicalLogs)}
+                    onChange={() => handleTogglePermission('canViewClinicalLogs')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'পেমেন্ট ও রসিদ এন্ট্রি করতে পারবে' : 'Can Record Payments'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canRecordPayments)}
+                    onChange={() => handleTogglePermission('canRecordPayments')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'পেমেন্ট ভেরিফাই ও ক্লিয়ার করতে পারবে' : 'Can Verify & Clear Payments'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canVerifyPayments)}
+                    onChange={() => handleTogglePermission('canVerifyPayments')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'ডিসকাউন্ট ও ফি মওকুফ অনুমোদন' : 'Can Approve Discounts & Waivers'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canApproveDiscountsWaivers)}
+                    onChange={() => handleTogglePermission('canApproveDiscountsWaivers')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'রিফান্ড অনুমোদন করতে পারবে' : 'Can Manage Refunds'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canManageRefunds)}
+                    onChange={() => handleTogglePermission('canManageRefunds')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'আর্থিক ও ক্লিয়ারড ফি রিপোর্ট দেখতে পারবে' : 'Can View Financial Reports'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canViewFinancialReports)}
+                    onChange={() => handleTogglePermission('canViewFinancialReports')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                  <span>{language === 'bn' ? 'সিকিউরিটি অডিট লগ দেখতে পারবে' : 'Can View Audit Logs'}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(permissions.canViewAuditLogs)}
+                    onChange={() => handleTogglePermission('canViewAuditLogs')}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                </label>
+
+                {EXTRA_OPERATIONAL_PERMS.filter(([k]) => !['canViewClinicalLogs', 'canRecordPayments', 'canVerifyPayments', 'canApproveDiscountsWaivers', 'canManageRefunds', 'canViewFinancialReports', 'canViewAuditLogs'].includes(k)).map(([k, bnLabel, enLabel]) => (
+                  <label key={k} className="flex items-center justify-between p-2.5 bg-white border border-slate-100 rounded-lg text-xs font-bold text-slate-700 cursor-pointer">
+                    <span>{language === 'bn' ? bnLabel : enLabel}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(permissions[k])}
+                      onChange={() => handleTogglePermission(k)}
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                  </label>
+                ))}
               </div>
             </div>
 
@@ -825,17 +1035,33 @@ export const StaffManager: React.FC = () => {
                             </span>
                           )}
                           <span className={`px-2 py-0.5 text-[9px] rounded-full font-bold uppercase ${
-                            user.role === 'admin'
+                            user.role === 'admin' || user.role === 'clinic_admin'
                               ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                               : user.role === 'doctor'
                                 ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
-                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                : user.role === 'accountant'
+                                  ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                  : 'bg-amber-100 text-amber-800 border border-amber-200'
                           }`}>
                             {user.role === 'admin'
                               ? (language === 'bn' ? 'সুপার অ্যাডমিন' : 'Super Admin')
-                              : user.role === 'doctor'
-                                ? (language === 'bn' ? 'ডক্টর' : 'Doctor')
-                                : (language === 'bn' ? 'সহকারী' : 'Assistant')}
+                              : user.role === 'clinic_admin'
+                                ? (language === 'bn' ? 'ক্লিনিক অ্যাডমিন' : 'Clinic Admin')
+                                : user.role === 'doctor'
+                                  ? (language === 'bn' ? 'ডক্টর' : 'Doctor')
+                                  : user.role === 'accountant'
+                                    ? (language === 'bn' ? 'অ্যাকাউন্ট্যান্ট' : 'Accountant')
+                                    : user.role === 'receptionist'
+                                      ? (language === 'bn' ? 'রিসেপশনিস্ট' : 'Receptionist')
+                                      : user.role === 'pharmacist'
+                                        ? (language === 'bn' ? 'ফার্মাসিস্ট' : 'Pharmacist')
+                                        : user.role === 'maintenance_manager'
+                                          ? (language === 'bn' ? 'মেইনটেন্যান্স ম্যানেজার' : 'Maint. Manager')
+                                          : user.role === 'technician'
+                                            ? (language === 'bn' ? 'টেকনিশিয়ান' : 'Technician')
+                                            : user.role === 'patient'
+                                              ? (language === 'bn' ? 'রোগী' : 'Patient Portal')
+                                              : (language === 'bn' ? 'সহকারী' : 'Assistant')}
                           </span>
                           {!isActive && (
                             <span className="px-2 py-0.5 text-[9px] rounded-full font-bold uppercase bg-rose-100 text-rose-700 border border-rose-200">
@@ -849,6 +1075,12 @@ export const StaffManager: React.FC = () => {
                         <p className="text-xs text-slate-500 mt-1 flex items-center font-semibold truncate">
                           <Mail className="w-3.5 h-3.5 mr-1 text-slate-400 shrink-0" /> {user.email}
                         </p>
+                        {user.branchId && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
+                            <Building2 className="w-3 h-3 text-blue-500" />
+                            <span>{branches.find((b) => b.id === user.branchId)?.name || user.branchId}</span>
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1022,6 +1254,21 @@ export const StaffManager: React.FC = () => {
                             {user.permissions?.canManageSettings ? 'Active' : 'Restricted'}
                           </button>
                         </div>
+
+                        {EXTRA_OPERATIONAL_PERMS.map(([permKey, bnLabel, enLabel]) => (
+                          <div key={permKey} className="flex justify-between items-center bg-white/55 p-2 rounded-xl border border-white/70">
+                            <span className="font-bold text-slate-700">{language === 'bn' ? bnLabel : enLabel}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleActiveUserPermission(user, permKey)}
+                              className={`text-xs px-2.5 py-1 rounded-md font-extrabold transition cursor-pointer ${
+                                user.permissions?.[permKey] ? 'bg-emerald-100/80 text-emerald-800 border border-emerald-200' : 'bg-rose-100/80 text-rose-800 border border-rose-200'
+                              }`}
+                            >
+                              {user.permissions?.[permKey] ? 'Active' : 'Restricted'}
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -1046,8 +1293,9 @@ export const StaffManager: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {deleteConfirmTarget && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white max-w-md w-full p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+            <div className="bg-white max-w-md w-full max-h-[90vh] overflow-y-auto p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4 my-auto animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-sm font-extrabold text-rose-700 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-600" />
@@ -1112,12 +1360,14 @@ export const StaffManager: React.FC = () => {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Edit User Modal */}
       {editUser && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white max-w-md w-full p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+            <div className="bg-white max-w-md w-full max-h-[90vh] overflow-y-auto p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4 my-auto animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
                 <Pencil className="w-4 h-4 text-indigo-600" />
@@ -1178,14 +1428,87 @@ export const StaffManager: React.FC = () => {
                 <select
                   value={editRole}
                   disabled={editUser.uid === currentUser?.uid}
-                  onChange={(e) => setEditRole(e.target.value as 'admin' | 'doctor' | 'assistant')}
+                  onChange={(e) => setEditRole(e.target.value as UserRole)}
                   className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 outline-none disabled:bg-slate-100"
                 >
                   <option value="assistant">{language === 'bn' ? 'সহকারী (Assistant Staff)' : 'Assistant Staff'}</option>
+                  <option value="receptionist">{language === 'bn' ? 'রিসেপশনিস্ট / ফ্রন্ট ডেস্ক' : 'Receptionist / Front Desk'}</option>
+                  <option value="accountant">{language === 'bn' ? 'অ্যাকাউন্ট্যান্ট' : 'Accountant'}</option>
                   <option value="doctor">{language === 'bn' ? 'ডক্টর (Chamber Doctor)' : 'Chamber Doctor'}</option>
+                  <option value="maintenance_manager">{language === 'bn' ? 'মেইনটেন্যান্স ম্যানেজার' : 'Maintenance Manager'}</option>
+                  <option value="technician">{language === 'bn' ? 'টেকনিশিয়ান / ইঞ্জিনিয়ার' : 'Technician'}</option>
+                  <option value="patient">{language === 'bn' ? 'পেশেন্ট পোর্টাল অ্যাকাউন্ট' : 'Patient Portal'}</option>
+                  <option value="clinic_admin">{language === 'bn' ? 'ক্লিনিক অ্যাডমিন' : 'Clinic Admin'}</option>
                   <option value="admin">{language === 'bn' ? 'সুপার অ্যাডমিন (Super Admin)' : 'Super Admin'}</option>
                 </select>
               </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  {language === 'bn' ? 'প্রাথমিক শাখা (Primary Branch)' : 'Primary Branch'}
+                </label>
+                <select
+                  value={editBranchId}
+                  onChange={(e) => {
+                    const b = e.target.value;
+                    setEditBranchId(b);
+                    if (!editAllowedBranchIds.includes(b)) {
+                      setEditAllowedBranchIds((prev) => [...prev, b]);
+                    }
+                  }}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                >
+                  {branches.length === 0 ? (
+                    <option value="branch_main">Main Branch</option>
+                  ) : (
+                    branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.branchCode})</option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {editRole === 'patient' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    {language === 'bn' ? 'রোগীর প্রোফাইল লিংক করুন' : 'Linked Patient Record'}
+                  </label>
+                  <select
+                    value={editLinkedPatientId}
+                    onChange={(e) => setEditLinkedPatientId(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                  >
+                    <option value="">-- Select Patient --</option>
+                    {patients.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name} ({p.patientCode || p.phone})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {branches.length > 1 && (
+                <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+                  <span className="block text-[11px] font-bold text-slate-600 mb-2">
+                    {language === 'bn' ? 'অনুমোদিত শাখাসমূহ (Allowed Branches)' : 'Allowed Branches Access'}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {branches.map((b) => (
+                      <label key={b.id} className="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editAllowedBranchIds.includes(b.id)}
+                          onChange={(e) =>
+                            setEditAllowedBranchIds((prev) =>
+                              e.target.checked ? [...prev, b.id] : prev.filter((id) => id !== b.id)
+                            )
+                          }
+                        />
+                        <span>{b.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
@@ -1206,12 +1529,14 @@ export const StaffManager: React.FC = () => {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Reset Password Modal */}
       {resetUser && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white max-w-md w-full p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+            <div className="bg-white max-w-md w-full max-h-[90vh] overflow-y-auto p-6 rounded-3xl shadow-2xl border border-slate-100 space-y-4 my-auto animate-scale-up">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
               <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
                 <Key className="w-4 h-4 text-blue-600" />
@@ -1295,6 +1620,7 @@ export const StaffManager: React.FC = () => {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
     </div>

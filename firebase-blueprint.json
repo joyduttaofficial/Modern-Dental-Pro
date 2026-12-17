@@ -17,6 +17,7 @@
         "createdBy": { "type": "string" },
         "lastLoginAt": { "type": "string" },
         "permissions": { "type": "object" },
+        "branchId": { "type": "string" },
         "createdAt": { "type": "string" }
       },
       "required": ["uid", "name", "email", "role", "permissions", "createdAt"]
@@ -112,6 +113,9 @@
         "presetMedicines": { "type": "array" },
         "presetAdvices": { "type": "array" },
         "expenseCategories": { "type": "array" },
+        "treatmentStatuses": { "type": "array" },
+        "paymentMethods": { "type": "array" },
+        "quickTreatmentPresets": { "type": "array" },
         "defaultVisitFee": { "type": "number" },
         "softwareName": { "type": "string" },
         "softwareSubtitle": { "type": "string" },
@@ -149,12 +153,622 @@
         "createdAt": { "type": "string" }
       },
       "required": ["type", "amount", "category", "date", "recordedBy"]
+    },
+    "ClinicalTreatmentLog": {
+      "title": "ClinicalTreatmentLog",
+      "description": "Comprehensive FDI tooth-level clinical treatment log per visit",
+      "type": "object",
+      "properties": {
+        "logNumber": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "patientPhone": { "type": "string", "maxLength": 40 },
+        "treatmentDate": { "type": "string", "maxLength": 20 },
+        "appointmentId": { "type": "string", "maxLength": 128 },
+        "appointmentRef": { "type": "string", "maxLength": 200 },
+        "dentistId": { "type": "string", "maxLength": 128 },
+        "dentistName": { "type": "string", "maxLength": 200 },
+        "assistantId": { "type": "string", "maxLength": 128 },
+        "assistantName": { "type": "string", "maxLength": 200 },
+        "toothNumbers": { "type": "array" },
+        "toothNumberDisplay": { "type": "string", "maxLength": 200 },
+        "treatmentCategory": { "type": "string", "maxLength": 120 },
+        "treatmentName": { "type": "string", "maxLength": 240 },
+        "clinicalDiagnosis": { "type": "string", "maxLength": 1000 },
+        "toothCondition": { "type": "string", "maxLength": 240 },
+        "treatmentProcedure": { "type": "string", "maxLength": 4000 },
+        "materialsUsed": { "type": "string", "maxLength": 1000 },
+        "anesthesiaDetails": { "type": "string", "maxLength": 500 },
+        "clinicalObservations": { "type": "string", "maxLength": 2000 },
+        "treatmentNotes": { "type": "string", "maxLength": 2000 },
+        "postTreatmentInstructions": { "type": "string", "maxLength": 2000 },
+        "followUpDate": { "type": "string", "maxLength": 20 },
+        "treatmentStatus": { "type": "string", "enum": ["Planned", "Pending", "In Progress", "Completed", "On Hold", "Cancelled"] },
+        "doctorApproval": { "type": "object" },
+        "isFinalized": { "type": "boolean" },
+        "amendmentHistory": { "type": "array" },
+        "attachmentCount": { "type": "number" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["logNumber", "patientId", "patientName", "treatmentDate", "dentistId", "dentistName", "treatmentCategory", "treatmentName", "treatmentStatus", "createdBy", "createdAt"]
+    },
+    "TreatmentLogAttachment": {
+      "title": "TreatmentLogAttachment",
+      "description": "Before/after photos, X-rays, and documents attached to treatment logs",
+      "type": "object",
+      "properties": {
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "attachmentType": { "type": "string", "enum": ["before_image", "after_image", "xray", "lab_report", "consent_form", "other"] },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 600000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["treatmentLogId", "patientId", "title", "attachmentType", "url", "uploadedBy", "createdAt"]
+    },
+    "TreatmentFee": {
+      "title": "TreatmentFee",
+      "description": "Tracked treatment fee ledger and payment clearance record",
+      "type": "object",
+      "properties": {
+        "feeNumber": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "patientPhone": { "type": "string", "maxLength": 40 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "treatmentName": { "type": "string", "maxLength": 240 },
+        "treatmentCategory": { "type": "string", "maxLength": 120 },
+        "treatmentDate": { "type": "string", "maxLength": 20 },
+        "dentistId": { "type": "string", "maxLength": 128 },
+        "dentistName": { "type": "string", "maxLength": 200 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "totalFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "discountReason": { "type": "string", "maxLength": 500 },
+        "discountApprovedBy": { "type": "string", "maxLength": 200 },
+        "finalPayable": { "type": "number" },
+        "verifiedPaidAmount": { "type": "number" },
+        "pendingVerificationAmount": { "type": "number" },
+        "refundedAmount": { "type": "number" },
+        "applicableRefundAdjustment": { "type": "number" },
+        "waivedAmount": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIALLY PAID", "PAID / CLEARED", "OVERDUE", "WAIVED", "REFUNDED", "PENDING VERIFICATION"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "lastPaymentMethod": { "type": "string", "maxLength": 60 },
+        "lastTransactionRef": { "type": "string", "maxLength": 120 },
+        "lastPaymentDate": { "type": "string", "maxLength": 20 },
+        "verificationStatus": { "type": "string", "enum": ["Unverified", "Pending Verification", "Verified", "Rejected"] },
+        "clearanceDate": { "type": "string", "maxLength": 20 },
+        "clearedById": { "type": "string", "maxLength": 128 },
+        "clearedByName": { "type": "string", "maxLength": 200 },
+        "authorizedStaffName": { "type": "string", "maxLength": 200 },
+        "paymentNotes": { "type": "string", "maxLength": 1000 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["feeNumber", "patientId", "patientName", "treatmentLogId", "treatmentName", "dentistId", "dentistName", "totalFee", "discount", "finalPayable", "verifiedPaidAmount", "outstandingBalance", "paymentStatus", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Patient billing invoices linking treatment logs and fees",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "patientPhone": { "type": "string", "maxLength": 40 },
+        "dentistId": { "type": "string", "maxLength": 128 },
+        "dentistName": { "type": "string", "maxLength": 200 },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "subtotal": { "type": "number" },
+        "discountTotal": { "type": "number" },
+        "finalPayable": { "type": "number" },
+        "verifiedPaid": { "type": "number" },
+        "pendingAmount": { "type": "number" },
+        "refundedAmount": { "type": "number" },
+        "waivedAmount": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIALLY PAID", "PAID / CLEARED", "OVERDUE", "WAIVED", "REFUNDED", "PENDING VERIFICATION"] },
+        "clearanceDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isFinalized": { "type": "boolean" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["invoiceNumber", "patientId", "patientName", "issueDate", "subtotal", "discountTotal", "finalPayable", "verifiedPaid", "outstandingBalance", "paymentStatus", "createdBy", "createdAt"]
+    },
+    "InvoiceItem": {
+      "title": "InvoiceItem",
+      "description": "Line items inside a patient invoice",
+      "type": "object",
+      "properties": {
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 300 },
+        "toothNumbers": { "type": "string", "maxLength": 120 },
+        "unitFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "netAmount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["invoiceId", "patientId", "treatmentLogId", "treatmentFeeId", "description", "unitFee", "discount", "netAmount", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Individual payments submitted against treatment fees and invoices",
+      "type": "object",
+      "properties": {
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Card", "Bank Transfer", "Other"] },
+        "transactionReference": { "type": "string", "maxLength": 120 },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "paymentNotes": { "type": "string", "maxLength": 1000 },
+        "verificationStatus": { "type": "string", "enum": ["Pending Verification", "Verified", "Rejected"] },
+        "isAdvance": { "type": "boolean" },
+        "recordedById": { "type": "string", "maxLength": 128 },
+        "recordedByName": { "type": "string", "maxLength": 200 },
+        "verifiedById": { "type": "string", "maxLength": 128 },
+        "verifiedByName": { "type": "string", "maxLength": 200 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "rejectedReason": { "type": "string", "maxLength": 500 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["receiptNumber", "patientId", "patientName", "treatmentFeeId", "amount", "paymentMethod", "transactionReference", "paymentDate", "verificationStatus", "recordedById", "createdAt"]
+    },
+    "PaymentVerification": {
+      "title": "PaymentVerification",
+      "description": "Immutable verification record confirming or rejecting a payment",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 60 },
+        "transactionReference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Verified", "Rejected"] },
+        "verifiedById": { "type": "string", "maxLength": 128 },
+        "verifiedByName": { "type": "string", "maxLength": 200 },
+        "verificationNotes": { "type": "string", "maxLength": 1000 },
+        "verifiedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["paymentId", "treatmentFeeId", "patientId", "amount", "status", "verifiedById", "verifiedByName", "verifiedAt"]
+    },
+    "Refund": {
+      "title": "Refund",
+      "description": "Authorized payment refund records",
+      "type": "object",
+      "properties": {
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "refundAmount": { "type": "number" },
+        "refundMethod": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "restoreBalance": { "type": "boolean" },
+        "approvedById": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 200 },
+        "refundDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["refundReference", "patientId", "treatmentFeeId", "refundAmount", "reason", "approvedById", "approvedByName", "refundDate", "createdAt"]
+    },
+    "FeeWaiver": {
+      "title": "FeeWaiver",
+      "description": "Approved fee waivers by Clinic Admin or Super Admin",
+      "type": "object",
+      "properties": {
+        "waiverCode": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "waivedAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "approvedById": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 200 },
+        "approvedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["waiverCode", "patientId", "treatmentFeeId", "waivedAmount", "reason", "approvedById", "approvedByName", "approvedAt"]
+    },
+    "FeeAdjustment": {
+      "title": "FeeAdjustment",
+      "description": "Auditable discount approvals, fee corrections, and due date extensions",
+      "type": "object",
+      "properties": {
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "adjustmentType": { "type": "string", "enum": ["discount", "fee_correction", "due_date_extension", "reversal"] },
+        "previousValue": { "type": "string", "maxLength": 200 },
+        "newValue": { "type": "string", "maxLength": 200 },
+        "amountDelta": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "approvedById": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["treatmentFeeId", "patientId", "adjustmentType", "reason", "approvedById", "approvedByName", "createdAt"]
+    },
+    "PaymentAuditLog": {
+      "title": "PaymentAuditLog",
+      "description": "Append-only clinical and financial audit trail",
+      "type": "object",
+      "properties": {
+        "actionType": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 200 },
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "treatmentFeeId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 200 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "beforeSnapshot": { "type": "string", "maxLength": 4000 },
+        "afterSnapshot": { "type": "string", "maxLength": 4000 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["actionType", "entityType", "entityId", "actorId", "actorName", "actorRole", "details", "timestamp"]
+    },
+    "PaymentRefLock": {
+      "title": "PaymentRefLock",
+      "description": "Transactional uniqueness lock preventing duplicate payment references",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "transactionReference": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["paymentId", "transactionReference", "createdAt"]
+    },
+    "ClinicBranch": {
+      "title": "ClinicBranch",
+      "description": "Multi-branch clinic locations",
+      "type": "object",
+      "properties": {
+        "branchCode": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["branchCode", "name", "isActive", "createdAt"]
+    },
+    "DoctorProfile": {
+      "title": "DoctorProfile",
+      "description": "Registered doctor profile, credentials, specializations, schedules, and rooms",
+      "type": "object",
+      "properties": {
+        "doctorCode": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "specialization": { "type": "string", "maxLength": 120 },
+        "consultationFee": { "type": "number" },
+        "workingStatus": { "type": "string", "enum": ["Active", "On Leave", "Visiting", "Suspended"] },
+        "accountStatus": { "type": "string", "enum": ["Active", "Inactive"] },
+        "signatureStamp": { "type": "string", "maxLength": 200 },
+        "prescriptionDisplayName": { "type": "string", "maxLength": 200 },
+        "prescriptionDegree": { "type": "string", "maxLength": 300 },
+        "prescriptionSpeciality": { "type": "string", "maxLength": 300 },
+        "prescriptionReg": { "type": "string", "maxLength": 120 },
+        "prescriptionChamberName": { "type": "string", "maxLength": 200 },
+        "prescriptionChamberAddress": { "type": "string", "maxLength": 400 },
+        "prescriptionChamberPhone": { "type": "string", "maxLength": 60 },
+        "prescriptionThemeColor": { "type": "string", "maxLength": 40 },
+        "prescriptionHeaderStyle": { "type": "string", "enum": ["classic", "modern", "centered"] },
+        "prescriptionFooterBn": { "type": "string", "maxLength": 1000 },
+        "prescriptionFooterEn": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["doctorCode", "userId", "fullName", "email", "specialization", "consultationFee", "workingStatus", "accountStatus", "createdAt"]
+    },
+    "DoctorLeaveRequest": {
+      "title": "DoctorLeaveRequest",
+      "description": "Doctor leave requests and approvals",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 200 },
+        "leaveType": { "type": "string", "enum": ["Sick Leave", "Personal Leave", "Emergency Leave", "Vacation"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["doctorId", "doctorName", "leaveType", "startDate", "endDate", "status", "createdAt"]
+    },
+    "ClinicHoliday": {
+      "title": "ClinicHoliday",
+      "description": "Configured clinic holidays",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 20 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "date", "createdBy", "createdAt"]
+    },
+    "DoctorAttendanceRecord": {
+      "title": "DoctorAttendanceRecord",
+      "description": "Daily doctor check-in/check-out attendance log",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 200 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Present", "Late", "Half Day", "Absent", "On Leave"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["doctorId", "doctorName", "branchId", "date", "status", "createdAt"]
+    },
+    "DoctorCommissionRule": {
+      "title": "DoctorCommissionRule",
+      "description": "Doctor salary and commission agreement rules",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 200 },
+        "model": { "type": "string" },
+        "effectiveDate": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["doctorId", "doctorName", "model", "effectiveDate", "isActive", "createdAt"]
+    },
+    "DoctorCommissionLedger": {
+      "title": "DoctorCommissionLedger",
+      "description": "Earned doctor commissions, salary accruals, and refund reversals",
+      "type": "object",
+      "properties": {
+        "ledgerCode": { "type": "string", "maxLength": 64 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 200 },
+        "entryType": { "type": "string" },
+        "grossAmount": { "type": "number" },
+        "doctorShare": { "type": "number" },
+        "clinicShare": { "type": "number" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ledgerCode", "doctorId", "doctorName", "entryType", "grossAmount", "doctorShare", "clinicShare", "status", "createdAt"]
+    },
+    "PatientDoctorAssignment": {
+      "title": "PatientDoctorAssignment",
+      "description": "Primary, secondary, and consulting specialist links for shared patients",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "assignmentRole": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "assignedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["patientId", "doctorId", "assignmentRole", "isActive", "assignedAt"]
+    },
+    "DoctorReferral": {
+      "title": "DoctorReferral",
+      "description": "Inter-doctor clinical referrals and handover notes",
+      "type": "object",
+      "properties": {
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "fromDoctorId": { "type": "string", "maxLength": 128 },
+        "toDoctorId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["referralCode", "patientId", "fromDoctorId", "toDoctorId", "status", "createdAt"]
+    },
+    "TreatmentCollaborator": {
+      "title": "TreatmentCollaborator",
+      "description": "Multi-doctor collaboration attribution on clinical treatments",
+      "type": "object",
+      "properties": {
+        "treatmentLogId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["treatmentLogId", "patientId", "doctorId", "role", "createdAt"]
+    },
+    "ClinicRoom": {
+      "title": "ClinicRoom",
+      "description": "Clinic consultation, treatment, X-ray, sterilization, and lab rooms",
+      "type": "object",
+      "properties": {
+        "assetCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "roomType": { "type": "string" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "availabilityStatus": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["assetCode", "name", "roomType", "branchId", "availabilityStatus", "createdAt"]
+    },
+    "DentalChair": {
+      "title": "DentalChair",
+      "description": "Dental chairs linked to rooms and maintenance availability",
+      "type": "object",
+      "properties": {
+        "assetCode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "availabilityStatus": { "type": "string" },
+        "maintenanceStatus": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["assetCode", "name", "roomId", "branchId", "availabilityStatus", "maintenanceStatus", "createdAt"]
+    },
+    "ClinicEquipment": {
+      "title": "ClinicEquipment",
+      "description": "Medical & operational equipment asset registry",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "condition": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["assetId", "name", "category", "branchId", "condition", "createdAt"]
+    },
+    "TechnicianProfile": {
+      "title": "TechnicianProfile",
+      "description": "Equipment maintenance technicians and service contacts",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["name", "phone", "specialty", "isActive", "createdAt"]
+    },
+    "MaintenanceTicket": {
+      "title": "MaintenanceTicket",
+      "description": "Equipment issue reports, repair workflows, and verification records",
+      "type": "object",
+      "properties": {
+        "ticketNumber": { "type": "string", "maxLength": 64 },
+        "equipmentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string" },
+        "priority": { "type": "string" },
+        "repairCost": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ticketNumber", "equipmentId", "status", "priority", "repairCost", "createdAt"]
+    },
+    "MaintenanceExpense": {
+      "title": "MaintenanceExpense",
+      "description": "Equipment repair and spare parts expenses",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "maxLength": 128 },
+        "equipmentId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ticketId", "equipmentId", "amount", "date", "createdAt"]
+    },
+    "PharmacyItem": {
+      "title": "PharmacyItem",
+      "description": "Clinic pharmacy and medicine stock inventory",
+      "type": "object",
+      "properties": {
+        "skuCode": { "type": "string", "maxLength": 64 },
+        "medicineName": { "type": "string", "maxLength": 200 },
+        "stockQuantity": { "type": "number" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["skuCode", "medicineName", "stockQuantity", "branchId", "createdAt"]
+    },
+    "ClinicNotification": {
+      "title": "ClinicNotification",
+      "description": "Operational notifications with real channel delivery status",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "channel": { "type": "string" },
+        "deliveryStatus": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["category", "title", "message", "channel", "deliveryStatus", "createdAt"]
+    },
+    "LoginActivityRecord": {
+      "title": "LoginActivityRecord",
+      "description": "Login activity history",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string" },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "userEmail", "status", "timestamp"]
+    },
+    "SystemAuditLog": {
+      "title": "SystemAuditLog",
+      "description": "Immutable administrative, scheduling override, and maintenance audit log",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["category", "action", "entityType", "entityId", "actorId", "details", "timestamp"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Database backup execution and integrity verification records",
+      "type": "object",
+      "properties": {
+        "backupCode": { "type": "string", "maxLength": 64 },
+        "totalDocuments": { "type": "number" },
+        "checksumSha256": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["backupCode", "totalDocuments", "checksumSha256", "status", "createdAt"]
     }
   },
   "firestore": {
     "users/{userId}": {
       "schema": "User",
-      "description": "Registered credentials of doctors and assistants"
+      "description": "Registered credentials of doctors, admins, accountants, receptionists, and assistants"
     },
     "patients/{patientId}": {
       "schema": "Patient",
@@ -166,7 +780,7 @@
     },
     "treatments/{treatmentId}": {
       "schema": "Treatment",
-      "description": "Treatments records"
+      "description": "Legacy treatments records"
     },
     "prescriptions/{prescriptionId}": {
       "schema": "Prescription",
@@ -179,6 +793,146 @@
     "transactions/{transactionId}": {
       "schema": "Transaction",
       "description": "Financial income and expense log"
+    },
+    "clinical_treatment_logs/{logId}": {
+      "schema": "ClinicalTreatmentLog",
+      "description": "FDI tooth-level clinical treatment logs per patient visit"
+    },
+    "treatment_log_attachments/{attachmentId}": {
+      "schema": "TreatmentLogAttachment",
+      "description": "Before/after photos, X-rays, and clinical documents"
+    },
+    "treatment_fees/{feeId}": {
+      "schema": "TreatmentFee",
+      "description": "Treatment fee balances and payment clearance records"
+    },
+    "invoices/{invoiceId}": {
+      "schema": "Invoice",
+      "description": "Patient billing invoices"
+    },
+    "invoice_items/{itemId}": {
+      "schema": "InvoiceItem",
+      "description": "Line items belonging to invoices"
+    },
+    "payments/{paymentId}": {
+      "schema": "Payment",
+      "description": "Submitted and verified payment records"
+    },
+    "payment_verifications/{verificationId}": {
+      "schema": "PaymentVerification",
+      "description": "Immutable payment verification records"
+    },
+    "refunds/{refundId}": {
+      "schema": "Refund",
+      "description": "Authorized refund records"
+    },
+    "fee_waivers/{waiverId}": {
+      "schema": "FeeWaiver",
+      "description": "Authorized fee waiver approvals"
+    },
+    "fee_adjustments/{adjustmentId}": {
+      "schema": "FeeAdjustment",
+      "description": "Auditable discount and fee adjustment history"
+    },
+    "payment_audit_logs/{auditId}": {
+      "schema": "PaymentAuditLog",
+      "description": "Immutable audit logs for clinical and financial actions"
+    },
+    "payment_ref_locks/{refKey}": {
+      "schema": "PaymentRefLock",
+      "description": "Transaction reference uniqueness lock documents"
+    },
+    "branches/{branchId}": {
+      "schema": "ClinicBranch",
+      "description": "Multi-branch clinic locations"
+    },
+    "doctors/{doctorId}": {
+      "schema": "DoctorProfile",
+      "description": "Doctor profiles, credentials, specializations, and schedules"
+    },
+    "doctor_leave/{leaveId}": {
+      "schema": "DoctorLeaveRequest",
+      "description": "Doctor leave requests and approvals"
+    },
+    "clinic_holidays/{holidayId}": {
+      "schema": "ClinicHoliday",
+      "description": "Clinic holiday calendar entries"
+    },
+    "doctor_attendance/{attendanceId}": {
+      "schema": "DoctorAttendanceRecord",
+      "description": "Doctor daily check-in and check-out attendance logs"
+    },
+    "doctor_commission_rules/{ruleId}": {
+      "schema": "DoctorCommissionRule",
+      "description": "Configured doctor compensation and commission agreements"
+    },
+    "doctor_commission_ledger/{ledgerId}": {
+      "schema": "DoctorCommissionLedger",
+      "description": "Doctor earned commissions, salaries, and refund reversals"
+    },
+    "commission_locks/{lockKey}": {
+      "schema": "PaymentRefLock",
+      "description": "Uniqueness lock preventing duplicate commission ledger entries"
+    },
+    "patient_doctor_assignments/{assignmentId}": {
+      "schema": "PatientDoctorAssignment",
+      "description": "Primary and specialist care-team links per patient"
+    },
+    "doctor_referrals/{referralId}": {
+      "schema": "DoctorReferral",
+      "description": "Doctor-to-doctor referrals and clinical handovers"
+    },
+    "treatment_collaborators/{collabId}": {
+      "schema": "TreatmentCollaborator",
+      "description": "Multi-doctor treatment collaborators"
+    },
+    "rooms/{roomId}": {
+      "schema": "ClinicRoom",
+      "description": "Clinic rooms and sterilization/imaging/lab zones"
+    },
+    "dental_chairs/{chairId}": {
+      "schema": "DentalChair",
+      "description": "Dental chairs per room and branch"
+    },
+    "equipment/{equipmentId}": {
+      "schema": "ClinicEquipment",
+      "description": "Clinic dental and operational equipment inventory"
+    },
+    "technicians/{technicianId}": {
+      "schema": "TechnicianProfile",
+      "description": "Maintenance technicians and vendor contacts"
+    },
+    "maintenance_tickets/{ticketId}": {
+      "schema": "MaintenanceTicket",
+      "description": "Equipment maintenance and repair workflow tickets"
+    },
+    "maintenance_expenses/{expenseId}": {
+      "schema": "MaintenanceExpense",
+      "description": "Equipment maintenance and repair cost ledger"
+    },
+    "pharmacy_inventory/{itemId}": {
+      "schema": "PharmacyItem",
+      "description": "Pharmacy medication inventory and expiry tracking"
+    },
+    "notifications/{notificationId}": {
+      "schema": "ClinicNotification",
+      "description": "Real-time notifications and channel delivery records"
+    },
+    "notification_settings/{settingId}": {
+      "schema": "ClinicSettings",
+      "description": "Notification channel and backup schedule configuration"
+    },
+    "login_activity/{activityId}": {
+      "schema": "LoginActivityRecord",
+      "description": "User authentication activity trail"
+    },
+    "system_audit_logs/{auditId}": {
+      "schema": "SystemAuditLog",
+      "description": "Immutable administrative and operational audit logs"
+    },
+    "backup_records/{backupId}": {
+      "schema": "BackupRecord",
+      "description": "Database backup execution and checksum metadata"
     }
   }
 }

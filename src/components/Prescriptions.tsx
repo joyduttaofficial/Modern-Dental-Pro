@@ -1,94 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { Prescription, Patient, Medicine } from '../types';
-import { FileText, Plus, Trash2, Printer, Search, Eye, ArrowLeft, HeartPulse, CheckSquare } from 'lucide-react';
-
-const getThemeColors = (color?: string) => {
-  const c = color || 'emerald';
-  switch (c) {
-    case 'blue':
-      return {
-        border: 'border-blue-600',
-        text: 'text-blue-800',
-        lightBg: 'bg-blue-50',
-        bullet: 'bg-blue-600',
-        bulletText: 'text-blue-600',
-        heading: 'text-blue-800',
-        borderLight: 'border-blue-600/10'
-      };
-    case 'indigo':
-      return {
-        border: 'border-indigo-600',
-        text: 'text-indigo-800',
-        lightBg: 'bg-indigo-50',
-        bullet: 'bg-indigo-600',
-        bulletText: 'text-indigo-600',
-        heading: 'text-indigo-800',
-        borderLight: 'border-indigo-600/10'
-      };
-    case 'violet':
-      return {
-        border: 'border-violet-600',
-        text: 'text-violet-800',
-        lightBg: 'bg-violet-50',
-        bullet: 'bg-violet-600',
-        bulletText: 'text-violet-600',
-        heading: 'text-violet-800',
-        borderLight: 'border-violet-600/10'
-      };
-    case 'slate':
-      return {
-        border: 'border-slate-600',
-        text: 'text-slate-800',
-        lightBg: 'bg-slate-50',
-        bullet: 'bg-slate-600',
-        bulletText: 'text-slate-600',
-        heading: 'text-slate-800',
-        borderLight: 'border-slate-600/10'
-      };
-    case 'rose':
-      return {
-        border: 'border-rose-600',
-        text: 'text-rose-800',
-        lightBg: 'bg-rose-50',
-        bullet: 'bg-rose-600',
-        bulletText: 'text-rose-600',
-        heading: 'text-rose-800',
-        borderLight: 'border-rose-600/10'
-      };
-    case 'teal':
-      return {
-        border: 'border-teal-600',
-        text: 'text-teal-800',
-        lightBg: 'bg-teal-50',
-        bullet: 'bg-teal-600',
-        bulletText: 'text-teal-600',
-        heading: 'text-teal-800',
-        borderLight: 'border-teal-600/10'
-      };
-    case 'purple':
-      return {
-        border: 'border-purple-600',
-        text: 'text-purple-800',
-        lightBg: 'bg-purple-50',
-        bullet: 'bg-purple-600',
-        bulletText: 'text-purple-600',
-        heading: 'text-purple-800',
-        borderLight: 'border-purple-600/10'
-      };
-    case 'emerald':
-    default:
-      return {
-        border: 'border-emerald-600',
-        text: 'text-emerald-800',
-        lightBg: 'bg-emerald-50',
-        bullet: 'bg-emerald-600',
-        bulletText: 'text-emerald-600',
-        heading: 'text-emerald-800',
-        borderLight: 'border-emerald-600/10'
-      };
-  }
-};
+import { FileText, Plus, Trash2, Printer, Search, Eye, ArrowLeft, HeartPulse, CheckSquare, AlertCircle, CheckCircle2, Stethoscope } from 'lucide-react';
+import { ConfirmDialog } from './ModalPortal';
+import { getEffectivePermissions } from '../utils/clinicalBilling';
+import {
+  findDoctorForPrescription,
+  findDoctorForUser,
+  getPrescriptionThemePalette,
+  resolveDoctorPrescriptionConfig,
+} from '../utils/prescriptionConfig';
 
 export interface PrescriptionsProps {
   selectedPatientId?: string | null;
@@ -103,7 +24,9 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
 }) => {
   const { 
     prescriptions, 
-    patients, 
+    patients,
+    doctors,
+    activeBranchId,
     addPrescription, 
     updatePrescription,
     deletePrescription, 
@@ -113,7 +36,8 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
     clinicSettings
   } = useApp();
 
-  const theme = getThemeColors(clinicSettings?.prescriptionThemeColor);
+  const effPerms = getEffectivePermissions(currentUser);
+  const myDoctor = findDoctorForUser(currentUser, doctors);
 
   const [activeView, setActiveView] = useState<'list' | 'create' | 'preview'>('list');
   const [searchTerm, setSearchTerm] = useState('');
@@ -123,6 +47,15 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
 
   // Forms state
   const [patientId, setPatientId] = useState('');
+  const [doctorId, setDoctorId] = useState<string>(() => myDoctor?.id || doctors[0]?.id || '');
+  const hasInitializedDoctorRef = useRef(Boolean(myDoctor?.id || doctors[0]?.id));
+
+  useEffect(() => {
+    if (!hasInitializedDoctorRef.current && (myDoctor?.id || doctors[0]?.id)) {
+      hasInitializedDoctorRef.current = true;
+      setDoctorId(myDoctor?.id || doctors[0]?.id || '');
+    }
+  }, [myDoctor?.id, doctors]);
 
   useEffect(() => {
     if (selectedPatientId) {
@@ -145,8 +78,18 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
   const [medDuration, setMedDuration] = useState('5 days');
   const [medInstructions, setMedInstructions] = useState('After meal');
 
+  const [rxError, setRxError] = useState('');
+  const [medError, setMedError] = useState('');
+  const [rxFeedback, setRxFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
   const printAreaRef = useRef<HTMLDivElement>(null);
-  const canManage = currentUser?.role === 'admin' || (currentUser?.permissions?.canManagePrescriptions ?? (currentUser?.role === 'doctor'));
+  const canManage = effPerms.canManagePrescriptions;
+
+  const showRxFeedback = (type: 'success' | 'error', msg: string) => {
+    setRxFeedback({ type, msg });
+    setTimeout(() => setRxFeedback(null), 3500);
+  };
 
   // Presets select helpers popular in Bangladesh
   const dosagePresets = ['1+0+1', '1+1+1', '1+0+0', '0+0+1', '১+০+১', '১+১+১', '১+০+০', '০+০+১'];
@@ -221,12 +164,14 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
   });
 
   const handleAddMedicineItem = () => {
-    if (!medName) {
-      alert(language === 'bn' ? 'ওষুধের নাম লিখুন!' : 'Please write medicine name!');
+    setMedError('');
+    setRxError('');
+    if (!medName.trim()) {
+      setMedError(language === 'bn' ? 'ওষুধের নাম লিখুন!' : 'Please write medicine name!');
       return;
     }
     const newItem: Medicine = {
-      name: medName,
+      name: medName.trim(),
       dosage: medDosage,
       duration: medDuration,
       instructions: medInstructions
@@ -245,17 +190,31 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
 
   const handleCreatePrescriptionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRxError('');
     if (!patientId) {
-      alert(language === 'bn' ? 'রোগী নির্বাচন করুন!' : 'Please choose a patient!');
+      setRxError(language === 'bn' ? 'রোগী নির্বাচন করুন!' : 'Please choose a patient!');
       return;
     }
     if (medicinesList.length === 0) {
-      alert(language === 'bn' ? 'কমপক্ষে একটি ওষুধ যোগ করুন!' : 'Please add at least one medicine item!');
+      setRxError(language === 'bn' ? 'কমপক্ষে একটি ওষুধ যোগ করুন!' : 'Please add at least one medicine item!');
       return;
     }
 
     const selectedPatient = patients.find(p => p.id === patientId);
     if (!selectedPatient) return;
+
+    const chosenDoc = doctorId
+      ? doctors.find((d) => d.id === doctorId || d.userId === doctorId) || myDoctor
+      : undefined;
+    const resolvedDocConfig = resolveDoctorPrescriptionConfig(
+      chosenDoc,
+      clinicSettings,
+      currentUser?.name
+    );
+    const resolvedBranchId =
+      activeBranchId !== 'all'
+        ? activeBranchId
+        : chosenDoc?.primaryBranchId || currentUser?.branchId || 'branch_main';
 
     try {
       const rxData = {
@@ -263,6 +222,9 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
         patientName: selectedPatient.name,
         patientAge: selectedPatient.age,
         patientGender: selectedPatient.gender,
+        doctorId: chosenDoc?.id || currentUser?.linkedDoctorId || currentUser?.uid || '',
+        doctorName: resolvedDocConfig.displayName,
+        branchId: resolvedBranchId,
         symptoms,
         diagnosis,
         medicines: medicinesList,
@@ -274,8 +236,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
 
       if (editingPrescriptionId) {
         await updatePrescription(editingPrescriptionId, rxData);
+        showRxFeedback('success', language === 'bn' ? 'প্রেসক্রিপশন আপডেট করা হয়েছে!' : 'Prescription updated successfully!');
       } else {
         await addPrescription(rxData);
+        showRxFeedback('success', language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ করা হয়েছে!' : 'Prescription saved successfully!');
       }
       
       // Reset forms
@@ -291,20 +255,24 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
       setActiveView('list');
     } catch (err) {
       console.error(err);
+      setRxError(language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ ব্যর্থ হয়েছে!' : 'Failed to save prescription.');
     }
   };
 
-  const handleDeletePrescription = async (id: string) => {
-    if (window.confirm(language === 'bn' ? 'আপনি কি নিশ্চিত যে এই প্রেসক্রিপশনটি মুছে ফেলতে চান?' : 'Are you sure you want to delete this prescription history?')) {
-      try {
-        await deletePrescription(id);
-        if (selectedPrescription?.id === id) {
-          setSelectedPrescription(null);
-          setActiveView('list');
-        }
-      } catch (err) {
-        console.error(err);
+  const confirmDeletePrescription = async () => {
+    if (!deleteConfirmId) return;
+    const id = deleteConfirmId;
+    setDeleteConfirmId(null);
+    try {
+      await deletePrescription(id);
+      if (selectedPrescription?.id === id) {
+        setSelectedPrescription(null);
+        setActiveView('list');
       }
+      showRxFeedback('success', language === 'bn' ? 'প্রেসক্রিপশন মুছে ফেলা হয়েছে।' : 'Prescription deleted.');
+    } catch (err) {
+      console.error(err);
+      showRxFeedback('error', language === 'bn' ? 'প্রেসক্রিপশন মুছতে সমস্যা হয়েছে!' : 'Failed to delete prescription.');
     }
   };
 
@@ -325,7 +293,17 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
           <p className="text-slate-400 text-xs mt-0.5">{language === 'bn' ? 'ডিজিটাল প্রেসক্রিপশন জেনারেটর এবং প্রিন্ট প্যাড' : 'Digital prescription builder with custom print layouts'}</p>
         </div>
 
-        <div className="flex space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {rxFeedback && (
+            <div className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border shadow-xs ${
+              rxFeedback.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-rose-50 text-rose-800 border-rose-200'
+            }`}>
+              {rxFeedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+              <span>{rxFeedback.msg}</span>
+            </div>
+          )}
           {activeView !== 'list' && (
             <button
               id="btn-rx-back"
@@ -346,6 +324,7 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
               onClick={() => {
                 setEditingPrescriptionId(null);
                 setPatientId('');
+                setDoctorId(myDoctor?.id || doctors[0]?.id || '');
                 setSymptoms('');
                 setDiagnosis('');
                 setAdvices('');
@@ -393,9 +372,16 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                   className="bg-white/45 border border-white/50 hover:border-blue-250 p-4 rounded-2xl transition flex flex-col justify-between hover:shadow-xs group"
                 >
                   <div>
-                    <span className="text-[10px] bg-white/50 border border-white/60 text-slate-650 font-bold px-2.5 py-1 rounded-md uppercase">
-                      {rx.date}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] bg-white/50 border border-white/60 text-slate-650 font-bold px-2.5 py-1 rounded-md uppercase">
+                        {rx.date}
+                      </span>
+                      {rx.doctorName && (
+                        <span className="text-[10px] font-bold text-blue-700 truncate max-w-[150px]">
+                          {rx.doctorName}
+                        </span>
+                      )}
+                    </div>
                     <h3 className="font-bold text-slate-800 text-sm mt-3">{rx.patientName}</h3>
                     <p className="text-[10px] text-slate-450 mt-0.5 font-semibold">{language === 'bn' ? `${rx.patientAge} বছর` : `${rx.patientAge} yrs`} • {rx.patientGender}</p>
                     
@@ -422,8 +408,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                       {canManage && (
                         <button
                           onClick={() => {
+                            const matchedDoc = findDoctorForPrescription(rx, doctors);
                             setEditingPrescriptionId(rx.id);
                             setPatientId(rx.patientId || '');
+                            setDoctorId(matchedDoc?.id || rx.doctorId || myDoctor?.id || '');
                             setSymptoms(rx.symptoms || '');
                             setDiagnosis(rx.diagnosis || '');
                             setAdvices(rx.advices || '');
@@ -443,8 +431,8 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                     {canManage && (
                       <button
                         id={`btn-delete-rx-${rx.id}`}
-                        onClick={() => handleDeletePrescription(rx.id)}
-                        className="p-1.5 hover:bg-rose-50/50 text-slate-450 hover:text-rose-600 rounded-lg transition"
+                        onClick={() => setDeleteConfirmId(rx.id)}
+                        className="p-1.5 hover:bg-rose-50/50 text-slate-450 hover:text-rose-600 rounded-lg transition cursor-pointer"
                         title="Delete Copy"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -462,7 +450,55 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
       {activeView === 'create' && (
         <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm no-print">
           <form onSubmit={handleCreatePrescriptionSubmit} className="space-y-6">
+            {rxError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{rxError}</span>
+              </div>
+            )}
             
+            {/* Prescribing Doctor Letterhead Selector */}
+            {doctors.length > 0 && (() => {
+              const activeDoc = doctorId
+                ? doctors.find((d) => d.id === doctorId) || myDoctor
+                : undefined;
+              const activeCfg = resolveDoctorPrescriptionConfig(activeDoc, clinicSettings, currentUser?.name);
+              const activePalette = getPrescriptionThemePalette(activeCfg.themeColor);
+              return (
+                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl ${activePalette.bannerBg} text-white flex items-center justify-center shrink-0`}>
+                      <Stethoscope className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                        {language === 'bn' ? 'সক্রিয় প্রেসক্রিপশন প্যাড ও ডিজাইন' : 'Active Doctor Rx Letterhead & Design'}
+                      </span>
+                      <p className="text-xs font-extrabold text-slate-800 truncate">
+                        {activeCfg.displayName} • {activeCfg.chamberName} ({activeCfg.headerStyle}, {activeCfg.themeColor})
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Select Prescribing Doctor"
+                      disabled={Boolean(currentUser?.role === 'doctor' && myDoctor)}
+                      value={doctorId}
+                      onChange={(e) => setDoctorId(e.target.value)}
+                      className="border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
+                    >
+                      <option value="">{language === 'bn' ? 'ক্লিনিক ডিফল্ট' : 'Clinic Default'}</option>
+                      {doctors.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.fullName} ({d.specialization})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Top row - Patient Selection */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               <div>
@@ -683,11 +719,18 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                   </select>
                 </div>
 
+                {medError && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 rounded-xl text-[11px] font-bold flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{medError}</span>
+                  </div>
+                )}
+
                 <button
                   id="btn-add-rx-medicine"
                   type="button"
                   onClick={handleAddMedicineItem}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center space-x-1.5 transition"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center space-x-1.5 transition cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{t('addMedicine')}</span>
@@ -834,50 +877,119 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
             </button>
           </div>
 
+          {(() => {
+            const rxDoctor = findDoctorForPrescription(selectedPrescription, doctors);
+            const rxConfig = resolveDoctorPrescriptionConfig(
+              rxDoctor,
+              clinicSettings,
+              selectedPrescription.doctorName
+            );
+            const theme = getPrescriptionThemePalette(rxConfig.themeColor);
+
+            return (
           <div 
             ref={printAreaRef}
             id="printable-rx-area" 
             className="bg-white rounded-2xl border border-slate-150 p-8 sm:p-12 shadow-sm font-sans mx-auto max-w-3xl"
             style={{ minHeight: '850px' }}
           >
-            {/* 1. Rx Pad Letterhead */}
-            <div className={`flex justify-between items-start border-b-2 ${theme.border} pb-5 mb-6`}>
-              <div>
-                <h1 className={`text-xl md:text-2xl font-extrabold ${theme.text} tracking-tight`}>
-                  {clinicSettings?.doctorName || 'Dr. Ashraful Islam'}
-                </h1>
-                {clinicSettings?.doctorDegree && (
-                  <p className="text-xs text-slate-600 font-bold mt-0.5">
-                    {clinicSettings.doctorDegree}
-                  </p>
-                )}
-                {clinicSettings?.doctorSpeciality && (
-                  <p className="text-xs text-slate-500 font-semibold mt-1">
-                    {clinicSettings.doctorSpeciality}
-                  </p>
-                )}
-                {clinicSettings?.doctorReg && (
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Reg No: {clinicSettings.doctorReg}
-                  </p>
-                )}
+            {/* 1. Rx Pad Letterhead (Dynamic per Doctor Design) */}
+            {rxConfig.headerStyle === 'modern' ? (
+              <div className={`${theme.bannerBg} text-white rounded-2xl p-6 mb-6 flex justify-between items-start gap-4`}>
+                <div>
+                  <h1 className="text-xl md:text-2xl font-extrabold tracking-tight">
+                    {rxConfig.displayName}
+                  </h1>
+                  {rxConfig.degree && (
+                    <p className="text-xs text-white/90 font-bold mt-0.5">
+                      {rxConfig.degree}
+                    </p>
+                  )}
+                  {rxConfig.speciality && (
+                    <p className="text-xs text-white/80 font-semibold mt-1">
+                      {rxConfig.speciality}
+                    </p>
+                  )}
+                  {rxConfig.reg && (
+                    <p className="text-[11px] text-white/75 mt-0.5">
+                      Reg No: {rxConfig.reg}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <h2 className="text-base font-bold">
+                    {rxConfig.chamberName}
+                  </h2>
+                  {rxConfig.chamberAddress && (
+                    <p className="text-xs text-white/85 mt-0.5">
+                      {rxConfig.chamberAddress}
+                    </p>
+                  )}
+                  {rxConfig.chamberPhone && (
+                    <p className="text-[11px] text-white/80 mt-0.5">
+                      Hotline: {rxConfig.chamberPhone}
+                    </p>
+                  )}
+                </div>
               </div>
-              <div className="text-right">
-                <h2 className="text-base font-bold text-slate-800">
-                  {clinicSettings?.clinicName || 'Hasimukh Dental Clinic'}
+            ) : rxConfig.headerStyle === 'centered' ? (
+              <div className={`text-center border-b-2 ${theme.border} pb-5 mb-6 space-y-1`}>
+                <h2 className="text-base font-extrabold text-slate-800 uppercase tracking-wide">
+                  {rxConfig.chamberName}
                 </h2>
-                {clinicSettings?.clinicAddress && (
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {clinicSettings.clinicAddress}
+                <h1 className={`text-xl md:text-2xl font-extrabold ${theme.text} tracking-tight`}>
+                  {rxConfig.displayName}
+                </h1>
+                {(rxConfig.degree || rxConfig.speciality) && (
+                  <p className="text-xs text-slate-600 font-bold">
+                    {[rxConfig.degree, rxConfig.speciality].filter(Boolean).join(' • ')}
                   </p>
                 )}
-                {clinicSettings?.clinicPhone && (
-                  <p className="text-[11px] text-slate-405/80 mt-0.5">
-                    Hotline: {clinicSettings.clinicPhone}
-                  </p>
-                )}
+                <p className="text-[11px] text-slate-500">
+                  {[rxConfig.reg ? `Reg No: ${rxConfig.reg}` : '', rxConfig.chamberAddress, rxConfig.chamberPhone ? `Hotline: ${rxConfig.chamberPhone}` : '']
+                    .filter(Boolean)
+                    .join(' | ')}
+                </p>
               </div>
-            </div>
+            ) : (
+              <div className={`flex justify-between items-start border-b-2 ${theme.border} pb-5 mb-6`}>
+                <div>
+                  <h1 className={`text-xl md:text-2xl font-extrabold ${theme.text} tracking-tight`}>
+                    {rxConfig.displayName}
+                  </h1>
+                  {rxConfig.degree && (
+                    <p className="text-xs text-slate-600 font-bold mt-0.5">
+                      {rxConfig.degree}
+                    </p>
+                  )}
+                  {rxConfig.speciality && (
+                    <p className="text-xs text-slate-500 font-semibold mt-1">
+                      {rxConfig.speciality}
+                    </p>
+                  )}
+                  {rxConfig.reg && (
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Reg No: {rxConfig.reg}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <h2 className="text-base font-bold text-slate-800">
+                    {rxConfig.chamberName}
+                  </h2>
+                  {rxConfig.chamberAddress && (
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {rxConfig.chamberAddress}
+                    </p>
+                  )}
+                  {rxConfig.chamberPhone && (
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Hotline: {rxConfig.chamberPhone}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* 2. Patient Demographics section */}
             <div className="bg-slate-50 border border-slate-150 rounded-xl p-3 grid grid-cols-4 gap-4 text-xs font-semibold text-slate-700 mb-6">
@@ -993,7 +1105,7 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                           <span className="block text-[10px] uppercase text-slate-400 tracking-wider mb-1 font-bold">
                             {language === 'bn' ? 'ভবিষ্যৎ চিকিৎসা পরিকল্পনা:' : 'Future Treatment Planned:'}
                           </span>
-                          <span className="text-indigo-805 font-bold bg-indigo-50/40 border border-indigo-150 px-2.5 py-1.5 rounded-lg inline-block w-full">
+                          <span className="text-indigo-800 font-bold bg-indigo-50/40 border border-indigo-200 px-2.5 py-1.5 rounded-lg inline-block w-full">
                             {selectedPrescription.futurePlan}
                           </span>
                         </div>
@@ -1008,16 +1120,13 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
             {/* 4. Letterhead Footers Signature bar */}
             <div className="mt-8 pt-6 border-t border-slate-100 flex justify-between items-end text-[10px] text-slate-450 font-medium">
               <div>
-                <p>{language === 'bn' 
-                  ? (clinicSettings?.prescriptionFooterBn || 'নোট: এই প্রেসক্রিপশনটি কম্পিউটারাইজড কপি') 
-                  : (clinicSettings?.prescriptionFooterEn || 'Note: Automated clinical record. Verified by clinic management system')}
-                </p>
+                <p>{language === 'bn' ? rxConfig.footerBn : rxConfig.footerEn}</p>
                 <p className="mt-0.5">Software Powered by {clinicSettings?.softwareName || 'ডেন্টাল ম্যানেজার PRO'}</p>
               </div>
               <div className="text-center w-52">
-                {clinicSettings?.doctorSignature && (
+                {rxConfig.signature && (
                   <p className="font-semibold text-slate-800 tracking-tight italic font-mono text-[11px] mb-1">
-                    {clinicSettings.doctorSignature}
+                    {rxConfig.signature}
                   </p>
                 )}
                 <div className="h-0.5 bg-slate-200 mb-1.5" />
@@ -1026,8 +1135,20 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
             </div>
 
           </div>
+            );
+          })()}
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteConfirmId)}
+        title={language === 'bn' ? 'প্রেসক্রিপশন ডিলিট নিশ্চিত করুন' : 'Delete Prescription'}
+        message={language === 'bn' ? 'আপনি কি নিশ্চিত যে এই প্রেসক্রিপশনটি মুছে ফেলতে চান?' : 'Are you sure you want to delete this prescription history?'}
+        confirmLabel={language === 'bn' ? 'ডিলিট করুন' : 'Delete'}
+        cancelLabel={language === 'bn' ? 'বাতিল' : 'Cancel'}
+        onConfirm={confirmDeletePrescription}
+        onCancel={() => setDeleteConfirmId(null)}
+      />
 
     </div>
   );

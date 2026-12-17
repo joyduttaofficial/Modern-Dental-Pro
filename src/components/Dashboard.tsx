@@ -27,8 +27,24 @@ import {
   HeartPulse,
   Sparkles,
   Wallet,
-  ChevronRight
+  ChevronRight,
+  AlertCircle,
+  UserX,
+  RotateCcw
 } from 'lucide-react';
+import { ModalPortal } from './ModalPortal';
+import {
+  AppointmentSlotPicker,
+  TimeSlotSelection,
+  ALL_CHAMBER_TIMES,
+  formatTime12h,
+  getLocalDateStr,
+  getActiveAppointmentForSlot
+} from './AppointmentSlotPicker';
+import type { Appointment } from '../types';
+import { DoctorWorkspace } from './DoctorWorkspace';
+import { formatBDT, getEffectivePermissions } from '../utils/clinicalBilling';
+import { getUnsyncedLegacyTreatmentPaid } from '../utils/treatmentPaymentSync';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -50,7 +66,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
     patients, 
     appointments, 
     treatments, 
+    transactions,
     prescriptions,
+    treatmentFees,
+    maintenanceTickets,
+    dentalChairs,
+    equipment,
     currentUser, 
     language, 
     t, 
@@ -75,12 +96,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   const [patientSuccess, setPatientSuccess] = useState('');
 
   const [appPatientId, setAppPatientId] = useState('');
-  const [appSlots, setAppSlots] = useState<{ date: string; time: string }[]>([
-    { date: new Date().toISOString().split('T')[0], time: '10:00' }
+  const [appSlots, setAppSlots] = useState<TimeSlotSelection[]>(() => [
+    { date: getLocalDateStr(0), time: '10:00' }
   ]);
   const [appPurpose, setAppPurpose] = useState('');
   const [appNotes, setAppNotes] = useState('');
   const [appSuccess, setAppSuccess] = useState('');
+  const [scheduleNotice, setScheduleNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [selectedPrescPatientId, setSelectedPrescPatientId] = useState('');
   const [dispensedMeds, setDispensedMeds] = useState<{ [key: string]: boolean }>({});
@@ -88,10 +110,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   // Fee Collection State
   const [feeModalApp, setFeeModalApp] = useState<any | null>(null);
   const [feeAmount, setFeeAmount] = useState<number>(500);
+  const [feeError, setFeeError] = useState('');
 
   const handleSaveVisitFee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!feeModalApp) return;
+    setFeeError('');
 
     try {
       await updateAppointment(feeModalApp.id, {
@@ -117,7 +141,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       setFeeModalApp(null);
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'ভিজিট ফি জমা নিতে সমস্যা হয়েছে!' : 'Error collecting visit fee!');
+      setFeeError(language === 'bn' ? 'ভিজিট ফি জমা নিতে সমস্যা হয়েছে!' : 'Error collecting visit fee!');
     }
   };
 
@@ -130,20 +154,24 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   const [quickBloodGroup, setQuickBloodGroup] = useState('O+');
   const [quickAddress, setQuickAddress] = useState('');
   const [quickSuccess, setQuickSuccess] = useState('');
+  const [quickError, setQuickError] = useState('');
+  const [patientError, setPatientError] = useState('');
+  const [appError, setAppError] = useState('');
 
   const handleQuickRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickName || !quickPhone || !quickAge) {
-      alert(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
+    setQuickError('');
+    if (!quickName.trim() || !quickPhone.trim() || !quickAge) {
+      setQuickError(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
       return;
     }
     try {
       const patientData = {
-        name: quickName,
-        phone: quickPhone,
+        name: quickName.trim(),
+        phone: quickPhone.trim(),
         age: parseInt(quickAge, 10),
         gender: quickGender,
-        address: quickAddress,
+        address: quickAddress.trim(),
         bloodGroup: quickBloodGroup,
         medicalHistory: []
       };
@@ -167,7 +195,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       }, 1500);
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
+      setQuickError(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
     }
   };
 
@@ -177,15 +205,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
     if (!canAddPatient) return null;
 
     return (
-      <>
+      <ModalPortal>
         {/* Floating Button */}
         <button
           id="floating-quick-add-patient-btn"
-          onClick={() => setIsQuickAddOpen(true)}
-          className="fixed bottom-6 right-6 z-40 bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white p-4 rounded-full shadow-2xl flex items-center justify-center gap-2 group transition-all duration-300 hover:scale-110"
+          onClick={() => {
+            setQuickError('');
+            setQuickSuccess('');
+            setIsQuickAddOpen(true);
+          }}
+          className="no-print fixed bottom-6 right-6 z-40 bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white p-4 rounded-full shadow-2xl flex items-center justify-center gap-2 group transition-all duration-300 hover:scale-110 cursor-pointer"
           title={language === 'bn' ? 'রোগী যুক্ত করুন' : 'Quick Add Patient'}
         >
-          <UserPlus className="w-6 h-6 animate-pulse" />
+          <UserPlus className="w-6 h-6" />
           <span className="max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-500 ease-in-out whitespace-nowrap font-bold text-sm">
             {language === 'bn' ? 'রোগী যুক্ত করুন' : 'Quick Add Patient'}
           </span>
@@ -193,151 +225,164 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
 
         {/* Modal Backdrop and Box */}
         {isQuickAddOpen && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div
+            onClick={() => setIsQuickAddOpen(false)}
+            className="no-print fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[100] p-4 overflow-y-auto animate-fade-in font-sans"
+          >
             <div 
-              className="bg-white border border-slate-100 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col p-6 shadow-2xl relative animate-scale-up text-slate-850"
+              className="bg-white border border-slate-100 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl relative animate-scale-up text-slate-850 overflow-hidden my-auto"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Close Button */}
-              <button
-                id="close-quick-add-modal"
-                onClick={() => setIsQuickAddOpen(false)}
-                className="absolute top-4 right-4 text-slate-400 hover:text-slate-605 p-1.5 rounded-lg hover:bg-slate-50 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div className="flex items-center gap-2.5 mb-5 shrink-0">
-                <div className="p-2.5 bg-teal-50 text-teal-700 rounded-xl">
-                  <UserPlus className="w-6 h-6" />
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2.5 px-6 py-4 bg-slate-50/70 border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2.5 bg-teal-50 text-teal-700 rounded-xl">
+                    <UserPlus className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-slate-850 text-base">
+                      {language === 'bn' ? 'নতুন রোগী যুক্ত করুন' : 'Quick Add Patient'}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {language === 'bn' ? 'মৌলিক তথ্যাদি দিয়ে দ্রুত রোগী নিবন্ধন করুন' : 'Capture basic demographic details'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-extrabold text-slate-850 text-base">
-                    {language === 'bn' ? 'নতুন রোগী যুক্ত করুন' : 'Quick Add Patient'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    {language === 'bn' ? 'মৌলিক তথ্যাদি দিয়ে দ্রুত রোগী নিবন্ধন করুন' : 'Capture basic demographic details'}
-                  </p>
-                </div>
+                <button
+                  id="close-quick-add-modal"
+                  type="button"
+                  onClick={() => setIsQuickAddOpen(false)}
+                  className="text-slate-400 hover:text-slate-605 p-1.5 rounded-lg hover:bg-slate-200/50 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              {quickSuccess && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2 mb-4 animate-fade-in shrink-0">
-                  <Check className="w-4 h-4 text-emerald-600" />
-                  {quickSuccess}
-                </div>
-              )}
+              <form onSubmit={handleQuickRegisterPatient} className="flex flex-col flex-1 min-h-0">
+                <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                  {quickSuccess && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2 animate-fade-in">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{quickSuccess}</span>
+                    </div>
+                  )}
+                  {quickError && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{quickError}</span>
+                    </div>
+                  )}
 
-              <form onSubmit={handleQuickRegisterPatient} className="space-y-4 overflow-y-auto flex-1 pr-1.5">
-                <div>
-                  <label htmlFor="quick-name" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                    {language === 'bn' ? 'রোগীর নাম' : 'Patient Name'} *
-                  </label>
-                  <input
-                    id="quick-name"
-                    type="text"
-                    required
-                    placeholder={language === 'bn' ? 'যেমন: মোহাম্মদ রাসেল' : 'e.g. Mohammad Russel'}
-                    value={quickName}
-                    onChange={(e) => setQuickName(e.target.value)}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="quick-phone" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                    {language === 'bn' ? 'মোবাইল নম্বর' : 'Phone Number'} *
-                  </label>
-                  <input
-                    id="quick-phone"
-                    type="tel"
-                    required
-                    placeholder="017XXXXXXXX"
-                    value={quickPhone}
-                    onChange={(e) => setQuickPhone(e.target.value)}
-                    className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="quick-age" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                      {language === 'bn' ? 'বয়স' : 'Age'} *
+                    <label htmlFor="quick-name" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                      {language === 'bn' ? 'রোগীর নাম' : 'Patient Name'} *
                     </label>
                     <input
-                      id="quick-age"
-                      type="number"
-                      required
-                      placeholder="e.g. 28"
-                      min="1"
-                      max="120"
-                      value={quickAge}
-                      onChange={(e) => setQuickAge(e.target.value)}
-                      className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="quick-gender" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                      {language === 'bn' ? 'লিঙ্গ' : 'Gender'}
-                    </label>
-                    <select
-                      id="quick-gender"
-                      value={quickGender}
-                      onChange={(e) => setQuickGender(e.target.value)}
-                      className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850 cursor-pointer"
-                    >
-                      <option value="Male">{language === 'bn' ? 'পুরুষ' : 'Male'}</option>
-                      <option value="Female">{language === 'bn' ? 'মহিলা' : 'Female'}</option>
-                      <option value="Other">{language === 'bn' ? 'অন্য' : 'Other'}</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="quick-blood" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                      {language === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
-                    </label>
-                    <select
-                      id="quick-blood"
-                      value={quickBloodGroup}
-                      onChange={(e) => setQuickBloodGroup(e.target.value)}
-                      className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850 cursor-pointer"
-                    >
-                      {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map(bg => (
-                        <option key={bg} value={bg}>{bg}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="quick-address" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
-                      {language === 'bn' ? 'ঠিকানা' : 'Address'}
-                    </label>
-                    <input
-                      id="quick-address"
+                      id="quick-name"
                       type="text"
-                      placeholder={language === 'bn' ? 'যেমন: ঢাকা' : 'e.g. Dhaka'}
-                      value={quickAddress}
-                      onChange={(e) => setQuickAddress(e.target.value)}
+                      required
+                      placeholder={language === 'bn' ? 'যেমন: মোহাম্মদ রাসেল' : 'e.g. Mohammad Russel'}
+                      value={quickName}
+                      onChange={(e) => setQuickName(e.target.value)}
                       className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
                     />
                   </div>
+
+                  <div>
+                    <label htmlFor="quick-phone" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                      {language === 'bn' ? 'মোবাইল নম্বর' : 'Phone Number'} *
+                    </label>
+                    <input
+                      id="quick-phone"
+                      type="tel"
+                      required
+                      placeholder="017XXXXXXXX"
+                      value={quickPhone}
+                      onChange={(e) => setQuickPhone(e.target.value)}
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="quick-age" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                        {language === 'bn' ? 'বয়স' : 'Age'} *
+                      </label>
+                      <input
+                        id="quick-age"
+                        type="number"
+                        required
+                        placeholder="e.g. 28"
+                        min="1"
+                        max="120"
+                        value={quickAge}
+                        onChange={(e) => setQuickAge(e.target.value)}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="quick-gender" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                        {language === 'bn' ? 'লিঙ্গ' : 'Gender'}
+                      </label>
+                      <select
+                        id="quick-gender"
+                        value={quickGender}
+                        onChange={(e) => setQuickGender(e.target.value)}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850 cursor-pointer"
+                      >
+                        <option value="Male">{language === 'bn' ? 'পুরুষ' : 'Male'}</option>
+                        <option value="Female">{language === 'bn' ? 'মহিলা' : 'Female'}</option>
+                        <option value="Other">{language === 'bn' ? 'অন্য' : 'Other'}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="quick-blood" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                        {language === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
+                      </label>
+                      <select
+                        id="quick-blood"
+                        value={quickBloodGroup}
+                        onChange={(e) => setQuickBloodGroup(e.target.value)}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850 cursor-pointer"
+                      >
+                        {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map(bg => (
+                          <option key={bg} value={bg}>{bg}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="quick-address" className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest mb-1">
+                        {language === 'bn' ? 'ঠিকানা' : 'Address'}
+                      </label>
+                      <input
+                        id="quick-address"
+                        type="text"
+                        placeholder={language === 'bn' ? 'যেমন: ঢাকা' : 'e.g. Dhaka'}
+                        value={quickAddress}
+                        onChange={(e) => setQuickAddress(e.target.value)}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex justify-end pt-3 border-t border-slate-100 gap-2.5">
+                <div className="flex justify-end px-6 py-4 border-t border-slate-100 bg-slate-50/60 gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setIsQuickAddOpen(false)}
-                    className="border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold px-4 py-2.5 rounded-xl transition"
+                    className="border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer"
                   >
                     {language === 'bn' ? 'বন্ধ করুন' : 'Cancel'}
                   </button>
                   <button
                     id="btn-confirm-quick-add"
                     type="submit"
-                    className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition shadow flex items-center gap-1.5"
+                    className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition shadow flex items-center gap-1.5 cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                     <span>{language === 'bn' ? 'সংরক্ষণ করুন' : 'Save Patient'}</span>
@@ -347,7 +392,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
             </div>
           </div>
         )}
-      </>
+      </ModalPortal>
     );
   };
 
@@ -361,17 +406,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
 
   const handleRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regName || !regPhone || !regAge) {
-      alert(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
+    setPatientError('');
+    if (!regName.trim() || !regPhone.trim() || !regAge) {
+      setPatientError(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
       return;
     }
     try {
       const patientData = {
-        name: regName,
-        phone: regPhone,
+        name: regName.trim(),
+        phone: regPhone.trim(),
         age: parseInt(regAge, 10),
         gender: regGender,
-        address: regAddress,
+        address: regAddress.trim(),
         bloodGroup: regBloodGroup,
         medicalHistory: regMedicalConditions
       };
@@ -391,24 +437,56 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       setTimeout(() => setPatientSuccess(''), 4000);
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
+      setPatientError(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
     }
   };
 
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAppError('');
+    setAppSuccess('');
     if (!appPatientId) {
-      alert(language === 'bn' ? 'সবগুলো প্রয়োজনীয় তথ্যাদি পূরণ করুন।' : 'Please fill all required fields.');
+      setAppError(language === 'bn' ? 'দয়া করে প্রথমে রোগী নির্বাচন করুন।' : 'Please select a patient first.');
+      return;
+    }
+    if (appSlots.length === 0) {
+      setAppError(language === 'bn' ? 'দয়া করে অন্তত একটি সময় স্লট নির্বাচন করুন।' : 'Please select at least one time slot.');
       return;
     }
     const invalidSlot = appSlots.find(s => !s.date || !s.time);
     if (invalidSlot) {
-      alert(language === 'bn' ? 'দয়া করে সবকটি স্লটের জন্য তারিখ ও সময় নির্বাচন করুন!' : 'Please fill date and time for all slots!');
+      setAppError(language === 'bn' ? 'দয়া করে সবকটি স্লটের জন্য তারিখ ও সময় নির্বাচন করুন!' : 'Please fill date and time for all slots!');
       return;
     }
+
+    // Check duplicate slots within same booking request
+    const seenKeys = new Set<string>();
+    for (const slot of appSlots) {
+      const key = `${slot.date}__${slot.time}`;
+      if (seenKeys.has(key)) {
+        setAppError(
+          language === 'bn'
+            ? `একই তারিখ ও সময় (${slot.date} · ${formatTime12h(slot.time)}) একাধিকবার নির্বাচন করা হয়েছে।`
+            : `Duplicate slot selected (${slot.date} · ${formatTime12h(slot.time)}).`
+        );
+        return;
+      }
+      seenKeys.add(key);
+
+      const clash = getActiveAppointmentForSlot(appointments, slot.date, slot.time);
+      if (clash) {
+        setAppError(
+          language === 'bn'
+            ? `${slot.date} তারিখে ${formatTime12h(slot.time)} স্লটটি ইতিমধ্যে "${clash.patientName}"-এর নামে বুক করা আছে। তিনি আসতে না পারলে স্লটের পাশের "আসবে না?" বাটনে ক্লিক করে স্লটটি ফ্রি করুন।`
+            : `${formatTime12h(slot.time)} on ${slot.date} is already booked for "${clash.patientName}". Click "Release" on that slot if the patient cannot attend.`
+        );
+        return;
+      }
+    }
+
     const targetPatient = patients.find(p => p.id === appPatientId);
     if (!targetPatient) {
-      alert(language === 'bn' ? 'পেশেন্ট খুঁজে পাওয়া যায়নি!' : 'Patient not found!');
+      setAppError(language === 'bn' ? 'পেশেন্ট খুঁজে পাওয়া যায়নি!' : 'Patient not found!');
       return;
     }
     try {
@@ -425,14 +503,28 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
         };
         await addAppointment(appData);
       }
-      setAppSuccess(language === 'bn' ? 'অ্যাপয়েন্টমেন্ট/পরবর্তী ভিジット সফলভাবে বুকিং করা হয়েছে!' : 'Appointment scheduled successfully!');
+
+      const todayStr = getLocalDateStr(0);
+      const justBookedKeys = new Set(appSlots.map(s => `${s.date}__${s.time}`));
+      const nextFreeTime =
+        ALL_CHAMBER_TIMES.find(
+          (time) =>
+            !justBookedKeys.has(`${todayStr}__${time}`) &&
+            !getActiveAppointmentForSlot(appointments, todayStr, time)
+        ) || '10:00';
+
+      setAppSuccess(
+        language === 'bn'
+          ? 'অ্যাপয়েন্টমেন্ট/পরবর্তী ভিজিট সফলভাবে বুকিং করা হয়েছে!'
+          : 'Appointment scheduled successfully!'
+      );
       setAppPurpose('');
       setAppNotes('');
-      setAppSlots([{ date: new Date().toISOString().split('T')[0], time: '10:00' }]);
+      setAppSlots([{ date: todayStr, time: nextFreeTime }]);
       setTimeout(() => setAppSuccess(''), 4000);
     } catch (err) {
       console.error(err);
-      alert(language === 'bn' ? 'অ্যাপয়েন্টমেন্ট বুকিং ব্যর্থ হয়েছে!' : 'Failed to book appointment!');
+      setAppError(language === 'bn' ? 'অ্যাপয়েন্টমেন্ট বুকিং ব্যর্থ হয়েছে!' : 'Failed to book appointment!');
     }
   };
 
@@ -445,27 +537,30 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   };
 
   const handlePrintLabel = (presc: any) => {
-    // Generate a beautiful simple receipt print
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+    const esc = (val: unknown) =>
+      String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 
-    const medLines = presc.medicines.map((m: any, idx: number) => `
+    const medLines = (presc.medicines || []).map((m: any, idx: number) => `
       <tr style="border-bottom: 1px solid #e1e8ed;">
-        <td style="padding: 10px 0; font-weight: bold; color: #1a202c;">${idx + 1}. ${m.name}</td>
-        <td style="padding: 10px 0; color: #4a5568;">${m.dosage}</td>
-        <td style="padding: 10px 0; color: #4a5568;">${m.duration}</td>
-        <td style="padding: 10px 0; font-size: 11px; color: #718096; font-style: italic;">${m.instructions}</td>
+        <td style="padding: 10px 0; font-weight: bold; color: #1a202c;">${idx + 1}. ${esc(m.name)}</td>
+        <td style="padding: 10px 0; color: #4a5568;">${esc(m.dosage)}</td>
+        <td style="padding: 10px 0; color: #4a5568;">${esc(m.duration)}</td>
+        <td style="padding: 10px 0; font-size: 11px; color: #718096; font-style: italic;">${esc(m.instructions)}</td>
       </tr>
     `).join('');
 
-    printWindow.document.write(`
+    const slipHtml = `
       <html>
         <head>
-          <title>${language === 'bn' ? 'ঔষধ স্লিপ' : 'Medication Slip'} - ${presc.patientName}</title>
+          <title>${language === 'bn' ? 'ঔষধ স্লিপ' : 'Medication Slip'} - ${esc(presc.patientName)}</title>
           <style>
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 40px; color: #2d3748; line-height: 1.5; }
+            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 32px; color: #2d3748; line-height: 1.5; }
             .header { text-align: center; border-bottom: 2px solid #3182ce; padding-bottom: 15px; margin-bottom: 25px; }
-            .clinic-title { font-size: 24px; font-weight: bold; color: #2b6cb0; }
+            .clinic-title { font-size: 22px; font-weight: bold; color: #2b6cb0; }
             .meta-grid { display: grid; grid-template-columns: 2fr 1fr; margin-bottom: 20px; font-size: 13px; background: #f7fafc; padding: 15px; border-radius: 8px; }
             table { width: 100%; border-collapse: collapse; margin-top: 15px; }
             th { border-bottom: 2px solid #e2e8f0; text-align: left; padding: 8px 0; color: #4a5568; font-size: 12px; text-transform: uppercase; }
@@ -474,17 +569,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
         </head>
         <body>
           <div class="header">
-            <div class="clinic-title">ডেন্টাল কেয়ার হাব / Dental Care Hub</div>
-            <div style="font-size: 12px; color: #718096; margin-top: 5px;">পেশেন্ট মেডিসিন স্লিপ / Patient Medication Slip</div>
+            <div class="clinic-title">${esc(clinicSettings?.clinicName || 'Hasimukh Dental Clinic')}</div>
+            <div style="font-size: 12px; color: #718096; margin-top: 5px;">${language === 'bn' ? 'পেশেন্ট মেডিসিন স্লিপ' : 'Patient Medication Slip'}</div>
           </div>
           <div class="meta-grid">
             <div>
-              <strong>${language === 'bn' ? 'রোগীর নাম' : 'Patient Name'}:</strong> ${presc.patientName} <br/>
-              <strong>${language === 'bn' ? 'বয়স/লিঙ্গ' : 'Age/Gender'}:</strong> ${presc.patientAge} Y / ${presc.patientGender}
+              <strong>${language === 'bn' ? 'রোগীর নাম' : 'Patient Name'}:</strong> ${esc(presc.patientName)} <br/>
+              <strong>${language === 'bn' ? 'বয়স/লিঙ্গ' : 'Age/Gender'}:</strong> ${esc(presc.patientAge)} Y / ${esc(presc.patientGender)}
             </div>
             <div style="text-align: right;">
-              <strong>${language === 'bn' ? 'তারিখ' : 'Date'}:</strong> ${presc.date} <br/>
-              <strong>${language === 'bn' ? 'ডাক্তার' : 'Prescribed By'}:</strong> ${presc.doctorName || 'Dental Surgeon'}
+              <strong>${language === 'bn' ? 'তারিখ' : 'Date'}:</strong> ${esc(presc.date)} <br/>
+              <strong>${language === 'bn' ? 'ডাক্তার' : 'Prescribed By'}:</strong> ${esc(clinicSettings?.doctorName || presc.doctorName || 'Dental Surgeon')}
             </div>
           </div>
           <h3>${language === 'bn' ? 'নির্ধারিত ঔষধসমূহ' : 'Prescribed Medicines'}</h3>
@@ -504,24 +599,46 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
           <div class="footer">
             <p>${language === 'bn' ? 'নিয়মিত ঔষধ সেবন করুন। যেকোনো সমস্যায় ডাক্তারের পরামর্শ নিন।' : 'Take medicines as directed. Consult the doctor for any issues.'}</p>
           </div>
-          <script>
-            window.onload = function() { window.print(); window.close(); }
-          </script>
         </body>
       </html>
-    `);
-    printWindow.document.close();
+    `;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const frameDoc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (frameDoc) {
+      frameDoc.open();
+      frameDoc.write(slipHtml);
+      frameDoc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => {
+          iframe.remove();
+        }, 1000);
+      }, 150);
+    } else {
+      iframe.remove();
+    }
   };
 
-  // Get current date string
-  const todayString = new Date().toISOString().split('T')[0];
+  // Get current local date string
+  const todayString = getLocalDateStr(0);
 
-  const isAdminOrOwner = currentUser?.role === 'admin';
-  const canManagePatients = isAdminOrOwner || currentUser?.permissions?.canManagePatients;
-  const canManageAppointments = isAdminOrOwner || currentUser?.permissions?.canManageAppointments;
-  const canManageTreatments = isAdminOrOwner || currentUser?.permissions?.canManageTreatments;
-  const canManagePrescriptions = isAdminOrOwner || currentUser?.permissions?.canManagePrescriptions;
-  const canManageTransactions = isAdminOrOwner || currentUser?.permissions?.canManageTransactions;
+  const effPerms = getEffectivePermissions(currentUser);
+  const isAdminOrOwner = currentUser?.role === 'admin' || currentUser?.role === 'clinic_admin';
+  const canManagePatients = effPerms.canManagePatients;
+  const canManageAppointments = effPerms.canManageAppointments;
+  const canManageTreatments = effPerms.canManageTreatments;
+  const canManagePrescriptions = effPerms.canManagePrescriptions;
+  const canManageTransactions = effPerms.canManageTransactions || effPerms.canViewFinancialReports;
 
   // Calculations
   const totalPatientsCount = patients.length;
@@ -533,13 +650,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
 
   const pendingTreatments = treatments.filter(treat => treat.status !== 'Completed');
 
-  // Total BDT collection
-  const totalEarningsAmt = treatments.reduce((sum, item) => sum + (Number(item.paidAmount) || 0), 0);
+  const incomeTransactions = transactions.filter((tx) => tx.type === 'income');
+
+  // Total BDT collection (unsynced legacy treatment payments + dated income transactions)
+  const totalEarningsAmt =
+    treatments.reduce((sum, item) => sum + getUnsyncedLegacyTreatmentPaid(item), 0) +
+    incomeTransactions.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
 
   // Today's Work value & Financials
   const todayTreatments = treatments.filter(t => t.date === todayString);
   const todayWorkBilling = todayTreatments.reduce((sum, t) => sum + (Number(t.cost) || 0), 0);
-  const todayCashCollection = todayTreatments.reduce((sum, t) => sum + (Number(t.paidAmount) || 0), 0);
+  const todayCashCollection =
+    todayTreatments.reduce((sum, t) => sum + getUnsyncedLegacyTreatmentPaid(t), 0) +
+    incomeTransactions
+      .filter((tx) => tx.date === todayString)
+      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
   const todayNewDue = todayTreatments.reduce((sum, t) => sum + Math.max(0, (Number(t.cost) || 0) - (Number(t.paidAmount) || 0)), 0);
 
   // Overall Practice Financials
@@ -552,7 +677,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   // Monthly computations for Recharts
   const now = new Date();
   const currentYear = now.getFullYear();
-  const currentMonth = now.getMonth(); // 0-indexed (June = 5)
+  const currentMonth = now.getMonth();
   const currentMonthStr = String(currentMonth + 1).padStart(2, '0');
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
@@ -583,15 +708,30 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
 
   treatments.forEach((treat) => {
     if (treat.date && treat.date.startsWith(`${currentYear}-${currentMonthStr}`)) {
+      const legacyPaid = getUnsyncedLegacyTreatmentPaid(treat);
       monthlyTreatmentsCount += 1;
-      monthlyRevenue += Number(treat.paidAmount) || 0;
+      monthlyRevenue += legacyPaid;
 
       const dateParts = treat.date.split('-');
       if (dateParts.length === 3) {
         const day = parseInt(dateParts[2], 10);
         if (day >= 1 && day <= daysInMonth) {
-          chartData[day - 1].revenue += Number(treat.paidAmount) || 0;
+          chartData[day - 1].revenue += legacyPaid;
           chartData[day - 1].treatmentsCount += 1;
+        }
+      }
+    }
+  });
+
+  incomeTransactions.forEach((tx) => {
+    if (tx.date && tx.date.startsWith(`${currentYear}-${currentMonthStr}`)) {
+      const amt = Number(tx.amount) || 0;
+      monthlyRevenue += amt;
+      const dateParts = tx.date.split('-');
+      if (dateParts.length === 3) {
+        const day = parseInt(dateParts[2], 10);
+        if (day >= 1 && day <= daysInMonth) {
+          chartData[day - 1].revenue += amt;
         }
       }
     }
@@ -618,9 +758,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
     meta?: string;
   }
 
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayString = yesterday.toISOString().split('T')[0];
+  const yesterdayString = getLocalDateStr(-1);
 
   const allActivities: ActivityItem[] = [];
 
@@ -713,13 +851,205 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
     }
   };
 
+  const handleReleaseSlot = async (app: Appointment) => {
+    try {
+      await updateAppointment(app.id, { status: 'Cancelled' });
+      setScheduleNotice({
+        type: 'success',
+        text: language === 'bn'
+          ? `"${app.patientName}"-এর ${formatTime12h(app.time)} (${app.date}) স্লটটি ফ্রি করা হয়েছে। এখন অন্য রোগীর জন্য বুক করা যাবে।`
+          : `Released ${formatTime12h(app.time)} on ${app.date} from "${app.patientName}". The slot is now open for booking.`
+      });
+      setTimeout(() => setScheduleNotice(null), 5000);
+    } catch (err) {
+      console.error(err);
+      setScheduleNotice({
+        type: 'error',
+        text: language === 'bn' ? 'স্লটটি ফ্রি করতে সমস্যা হয়েছে।' : 'Failed to release slot.'
+      });
+    }
+  };
+
+  const handleRestoreApp = async (app: Appointment) => {
+    const clash = getActiveAppointmentForSlot(appointments, app.date, app.time);
+    if (clash && clash.id !== app.id) {
+      setScheduleNotice({
+        type: 'error',
+        text: language === 'bn'
+          ? `${formatTime12h(app.time)} (${app.date}) স্লটটিতে ইতিমধ্যে "${clash.patientName}" বুক আছেন, তাই পুনরুদ্ধার করা যাচ্ছে না।`
+          : `Cannot restore: ${formatTime12h(app.time)} on ${app.date} is already booked by "${clash.patientName}".`
+      });
+      setTimeout(() => setScheduleNotice(null), 5000);
+      return;
+    }
+    try {
+      await updateAppointment(app.id, { status: 'Scheduled' });
+      setScheduleNotice({
+        type: 'success',
+        text: language === 'bn'
+          ? `"${app.patientName}"-এর ${formatTime12h(app.time)} অ্যাপয়েন্টমেন্টটি পুনরায় সক্রিয় করা হয়েছে।`
+          : `Restored appointment for "${app.patientName}" at ${formatTime12h(app.time)}.`
+      });
+      setTimeout(() => setScheduleNotice(null), 4000);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const handleCancelApp = async (id: string) => {
+    const found = appointments.find(a => a.id === id);
+    if (found) {
+      await handleReleaseSlot(found);
+      return;
+    }
     try {
       await updateAppointment(id, { status: 'Cancelled' });
     } catch (err) {
       console.error(err);
     }
   };
+
+  if (currentUser?.role === 'doctor') {
+    return (
+      <DoctorWorkspace
+        section="dashboard"
+        setActiveTab={setActiveTab}
+        setSelectedPatientId={setSelectedPatientId}
+      />
+    );
+  }
+
+  if (currentUser?.role === 'patient') {
+    const ownId = currentUser.linkedPatientId || '';
+    const myApps = appointments.filter((a) => a.patientId === ownId).sort((a, b) => b.date.localeCompare(a.date));
+    const myRxs = prescriptions.filter((p) => p.patientId === ownId).sort((a, b) => b.date.localeCompare(a.date));
+    const myFees = treatmentFees.filter((f) => f.patientId === ownId);
+    const totalDue = myFees.reduce((s, f) => s + (f.outstandingBalance || 0), 0);
+
+    return (
+      <div className="space-y-6 font-sans">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl p-6 text-white shadow-xl">
+          <span className="bg-white/15 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider">
+            {language === 'bn' ? 'রোগী পোর্টাল' : 'Patient Care Portal'}
+          </span>
+          <h1 className="text-2xl font-extrabold mt-2">{currentUser.name}</h1>
+          <p className="text-blue-100 text-xs mt-1">
+            {language === 'bn' ? 'আপনার নির্ধারিত অ্যাপয়েন্টমেন্ট, প্রেসক্রিপশন এবং বিলিং তথ্য।' : 'Your personal appointments, prescriptions, and billing status.'}
+          </p>
+        </div>
+
+        {!ownId ? (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 text-xs font-bold">
+            Your login account is not yet linked to a Patient Profile. Please ask the clinic reception to link your Patient ID.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[11px] font-bold uppercase text-slate-400">My Appointments</div>
+              <div className="text-2xl font-black text-slate-800 mt-1 tabular-nums">{myApps.length}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[11px] font-bold uppercase text-slate-400">Prescriptions</div>
+              <div className="text-2xl font-black text-blue-700 mt-1 tabular-nums">{myRxs.length}</div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-[11px] font-bold uppercase text-slate-400">Outstanding Fee</div>
+              <div className="text-2xl font-black text-rose-600 mt-1 tabular-nums">{formatBDT(totalDue)}</div>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+            <h2 className="text-sm font-extrabold text-slate-800">My Appointments</h2>
+            {myApps.length === 0 ? (
+              <p className="text-xs text-slate-400">No appointments booked yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {myApps.map((a) => (
+                  <div key={a.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs">
+                    <div>
+                      <div className="font-bold text-slate-800">{a.date} · {formatTime12h(a.time)}</div>
+                      <div className="text-slate-500">{a.doctorName || 'Dentist'} — {a.purpose || 'Checkup'}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold text-[10px]">{a.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+            <h2 className="text-sm font-extrabold text-slate-800">My Prescriptions & Fees</h2>
+            {myRxs.length === 0 && myFees.length === 0 ? (
+              <p className="text-xs text-slate-400">No prescriptions or fee records yet.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {myRxs.map((rx) => (
+                  <div key={rx.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div className="font-bold text-slate-800">{rx.date} · {rx.doctorName || 'Doctor'}</div>
+                    <div className="text-slate-600 mt-0.5">{rx.medicines.map((m) => `${m.name} (${m.dosage})`).join(', ')}</div>
+                  </div>
+                ))}
+                {myFees.map((f) => (
+                  <div key={f.id} className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200 flex justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-slate-800">{f.treatmentName}</div>
+                      <div className="text-[10px] text-slate-500">{f.paymentStatus}</div>
+                    </div>
+                    <div className="font-bold text-slate-800 tabular-nums">{formatBDT(f.finalPayable)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Pharmacist dashboard removed as pharmacy module is disabled
+
+  if (currentUser?.role === 'maintenance_manager' || currentUser?.role === 'technician') {
+    const openTickets = maintenanceTickets.filter((m) => m.status !== 'Cancelled' && m.status !== 'Completed');
+    const downChairs = dentalChairs.filter((c) => c.availabilityStatus === 'Under Maintenance' || c.maintenanceStatus === 'Out of Service' || c.maintenanceStatus === 'Under Maintenance');
+    const repairEquip = equipment.filter((e) => e.condition === 'Under Maintenance' || e.condition === 'Out of Service');
+    return (
+      <div className="space-y-6 font-sans">
+        <div className="bg-gradient-to-br from-slate-800 to-blue-800 rounded-3xl p-6 text-white shadow-xl flex flex-wrap justify-between items-center gap-4">
+          <div>
+            <span className="bg-white/15 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider">
+              {currentUser.role === 'technician' ? 'Biomedical Technician Queue' : 'Clinic Operations & Maintenance'}
+            </span>
+            <h1 className="text-2xl font-extrabold mt-2">{currentUser.name}</h1>
+            <p className="text-blue-100 text-xs mt-1">Track equipment repairs, dental chair downtime, and service tickets.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('operations')}
+            className="bg-white text-slate-900 font-bold text-xs px-4 py-2.5 rounded-xl shadow cursor-pointer"
+          >
+            Open Operations & Maintenance →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4">
+            <div className="text-[11px] font-bold uppercase text-slate-400">Active Maintenance Tickets</div>
+            <div className="text-2xl font-black text-blue-700 mt-1 tabular-nums">{openTickets.length}</div>
+          </div>
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <div className="text-[11px] font-bold uppercase text-amber-700">Chairs Under Maintenance</div>
+            <div className="text-2xl font-black text-amber-800 mt-1 tabular-nums">{downChairs.length}</div>
+          </div>
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4">
+            <div className="text-[11px] font-bold uppercase text-rose-700">Equipment Needing Repair</div>
+            <div className="text-2xl font-black text-rose-700 mt-1 tabular-nums">{repairEquip.length}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (currentUser?.role === 'assistant') {
     const activeAppTodayCount = appointments.filter(a => a.date === todayString && a.status === 'Scheduled').length;
@@ -903,8 +1233,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                     <form onSubmit={handleRegisterPatient} className="space-y-4">
                       {patientSuccess && (
                         <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2 animate-fade-in">
-                          <Check className="w-4 h-4 text-emerald-600" />
-                          {patientSuccess}
+                          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>{patientSuccess}</span>
+                        </div>
+                      )}
+                      {patientError && (
+                        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{patientError}</span>
                         </div>
                       )}
 
@@ -1044,8 +1380,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                     <form onSubmit={handleBookAppointment} className="space-y-4">
                       {appSuccess && (
                         <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center gap-2 animate-fade-in">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          {appSuccess}
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>{appSuccess}</span>
+                        </div>
+                      )}
+                      {appError && (
+                        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{appError}</span>
                         </div>
                       )}
 
@@ -1070,68 +1412,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                           </p>
                         </div>
 
-                        <div className="sm:col-span-2 space-y-3">
-                          <label className="block text-[10px] font-extrabold text-slate-450 uppercase tracking-widest">{language === 'bn' ? 'সাক্ষাতের তারিখ ও সময় (একাধিক যোগ করতে পারেন)' : 'Appointment Dates & Times (Can add multiple)'} *</label>
-                          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                            {appSlots.map((slot, index) => (
-                              <div key={index} className="flex items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100 relative">
-                                <div className="grid grid-cols-2 gap-2 flex-1">
-                                  <div>
-                                    <label className="block text-[9px] font-bold text-slate-400 mb-0.5 uppercase">{t('date')}</label>
-                                    <input
-                                      type="date"
-                                      required
-                                      value={slot.date}
-                                      onChange={(e) => {
-                                        const newSlots = [...appSlots];
-                                        newSlots[index].date = e.target.value;
-                                        setAppSlots(newSlots);
-                                      }}
-                                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-teal-500 outline-none transition font-medium"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-[9px] font-bold text-slate-400 mb-0.5 uppercase">{t('time')}</label>
-                                    <input
-                                      type="time"
-                                      required
-                                      value={slot.time}
-                                      onChange={(e) => {
-                                        const newSlots = [...appSlots];
-                                        newSlots[index].time = e.target.value;
-                                        setAppSlots(newSlots);
-                                      }}
-                                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-teal-500 outline-none transition font-medium"
-                                    />
-                                  </div>
-                                </div>
-                                {appSlots.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAppSlots(appSlots.filter((_, i) => i !== index));
-                                    }}
-                                    className="self-end mb-1 p-1.5 hover:bg-rose-50 hover:text-rose-600 rounded-lg text-slate-400 transition"
-                                    title={language === 'bn' ? 'বাদ দিন' : 'Remove Slot'}
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                          
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const lastSlot = appSlots[appSlots.length - 1] || { date: new Date().toISOString().split('T')[0], time: '10:00' };
-                              setAppSlots([...appSlots, { date: lastSlot.date, time: lastSlot.time }]);
-                            }}
-                            className="w-full py-2 border border-dashed border-slate-300 hover:border-teal-500 rounded-xl text-[11px] font-bold text-slate-500 hover:text-teal-600 transition flex items-center justify-center gap-1 bg-white"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>{language === 'bn' ? '+ আরেকটি তারিখ ও সময় যোগ করুন' : '+ Add Another Date & Time'}</span>
-                          </button>
+                        <div className="sm:col-span-2">
+                          <AppointmentSlotPicker
+                            appointments={appointments}
+                            selectedSlots={appSlots}
+                            onChangeSlots={setAppSlots}
+                            language={language}
+                            onReleaseSlot={handleReleaseSlot}
+                          />
                         </div>
 
                         <div className="sm:col-span-2">
@@ -1177,17 +1465,30 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
             {/* 2. Today's and Upcoming Appointments Timeline ("তারা কবে দেখাবে") */}
             {currentUser?.permissions?.canManageAppointments && (
               <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm bg-white/70">
-                <div className="flex justify-between items-center mb-5">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
-                    <CalendarDays className="w-5 h-5 text-indigo-500" />
-                    {language === 'bn' ? 'আসন্ন সিরিয়াল ও পরবর্তী সাক্ষাত তালিকা (রোগী কবে দেখাবে)' : 'Clinical Schedule Planner'}
-                  </h3>
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    {language === 'bn' ? 'ক্লিনিকে রোগীদের সাক্ষাতের সিডিউল ও ফলো-আপস ট্রিগার কন্ট্রোল' : 'Upcoming clinical dates fixed by physicians or clinical assistants'}
-                  </p>
+                <div className="flex justify-between items-center mb-4">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                      <CalendarDays className="w-5 h-5 text-indigo-500" />
+                      {language === 'bn' ? 'আসন্ন সিরিয়াল ও স্লট কন্ট্রোল' : 'Clinical Schedule & Slot Control'}
+                    </h3>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      {language === 'bn' ? 'কোনো রোগী আসতে না পারলে "আসতে পারবে না" ক্লিক করলেই সেই সময়টি পুনরায় খালি হবে' : 'Click "Can\'t Come" on any visit to instantly free that time slot for another patient'}
+                    </p>
+                  </div>
                 </div>
-              </div>
+
+                {scheduleNotice && (
+                  <div className={`mb-4 p-2.5 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                    scheduleNotice.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-700'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}>
+                    <span>{scheduleNotice.text}</span>
+                    <button type="button" onClick={() => setScheduleNotice(null)} className="p-0.5 hover:opacity-70 cursor-pointer">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
 
               <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1 space-y-2.5">
                 {appointments.filter(a => a.date >= todayString).length === 0 ? (
@@ -1200,20 +1501,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                     .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
                     .map(item => {
                       const isToday = item.date === todayString;
+                      const isReleased = item.status === 'Cancelled';
                       return (
-                        <div key={item.id} className="pt-3 first:pt-0 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div key={item.id} className={`pt-3 first:pt-0 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${isReleased ? 'opacity-75' : ''}`}>
                           <div className="flex items-start space-x-3">
-                            <div className={`px-2 py-1 rounded-lg flex flex-col items-center justify-center font-bold text-[10px] shrink-0 ${
-                              isToday ? 'bg-indigo-100 text-indigo-700 animate-pulse' : 'bg-slate-100 text-slate-600'
+                            <div className={`px-2.5 py-1.5 rounded-lg flex flex-col items-center justify-center font-bold text-[10px] shrink-0 tabular-nums ${
+                              isReleased
+                                ? 'bg-slate-100 text-slate-400 line-through'
+                                : isToday
+                                  ? 'bg-indigo-100 text-indigo-700'
+                                  : 'bg-slate-100 text-slate-600'
                             }`}>
-                              <span>{item.time}</span>
-                              <span className="text-[9px] text-slate-450 font-semibold">{item.date}</span>
+                              <span>{formatTime12h(item.time)}</span>
+                              <span className="text-[9px] text-slate-500 font-semibold">{item.date}</span>
                             </div>
                             <div>
-                              <h4 className="font-extrabold text-slate-705 text-xs">
+                              <h4 className={`font-extrabold text-xs ${isReleased ? 'text-slate-500 line-through' : 'text-slate-705'}`}>
                                 {item.patientName}
                               </h4>
-                              <p className="text-[10px] text-slate-450 font-medium">{item.patientPhone}</p>
+                              <p className="text-[10px] text-slate-450 font-medium tabular-nums">{item.patientPhone}</p>
                               <div className="mt-1 flex flex-wrap gap-1 items-center">
                                 <span className="inline-block text-[9px] bg-slate-50 border border-slate-100 text-slate-600 font-bold px-1.5 py-0.2 rounded-md">
                                   {item.purpose || (language === 'bn' ? 'ডেন্টাল চেকআপ' : 'Dental Checkup')}
@@ -1223,7 +1529,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                                     <span>{language === 'bn' ? `পেইড ৳${item.visitFeeAmount}` : `Paid ৳${item.visitFeeAmount}`}</span>
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center space-x-0.5 bg-amber-50 text-amber-800 border border-amber-100 px-1.5 py-0.2 rounded text-[8px] font-black animate-pulse">
+                                  <span className="inline-flex items-center space-x-0.5 bg-amber-50 text-amber-800 border border-amber-100 px-1.5 py-0.2 rounded text-[8px] font-black">
                                     <span>{language === 'bn' ? 'আনপেইড' : 'Unpaid'}</span>
                                   </span>
                                 )}
@@ -1231,38 +1537,59 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                             </div>
                           </div>
 
-                          <div className="flex gap-1.5 self-end sm:sm:self-center">
+                          <div className="flex flex-wrap gap-1.5 self-end sm:self-center">
                             {item.status === 'Scheduled' ? (
                               <>
                                 {!item.visitFeePaid && (
                                   <button
+                                    type="button"
                                     onClick={() => {
+                                      setFeeError('');
                                       setFeeModalApp(item);
                                       setFeeAmount(clinicSettings?.defaultVisitFee ?? 500);
                                     }}
-                                    className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] px-2.5 py-1 rounded-lg font-black transition flex items-center gap-0.5 shadow-xs"
+                                    className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] px-2.5 py-1 rounded-lg font-black transition flex items-center gap-0.5 shadow-xs cursor-pointer"
                                     title={language === 'bn' ? 'ভিজিট ফি সংগ্রহ করুন' : 'Collect consultation fee'}
                                   >
                                     <span>{language === 'bn' ? 'ফি সংগ্রহ' : 'Collect Fee'}</span>
                                   </button>
                                 )}
                                 <button
+                                  type="button"
                                   onClick={() => handleMarkAppCompleted(item.id)}
-                                  className="bg-indigo-50 hover:bg-indigo-100/55 text-indigo-700 text-[10px] px-2 py-1 rounded-lg font-bold transition flex items-center"
+                                  className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] px-2 py-1 rounded-lg font-bold transition flex items-center cursor-pointer"
                                 >
-                                  {language === 'bn' ? 'সম্পন্ন' : 'Mark Done'}
+                                  {language === 'bn' ? 'সম্পন্ন' : 'Done'}
                                 </button>
                                 <button
-                                  onClick={() => handleCancelApp(item.id)}
-                                  className="bg-rose-50 hover:bg-rose-100 text-rose-605 text-[10px] px-2 py-1 rounded-lg font-bold transition"
+                                  type="button"
+                                  onClick={() => handleReleaseSlot(item)}
+                                  title={language === 'bn' ? 'রোগী আসতে না পারলে ক্লিক করুন — সময়টি আবার ফাঁকা হয়ে যাবে' : 'Patient cannot attend — click to release this slot immediately'}
+                                  className="bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] px-2 py-1 rounded-lg font-bold transition flex items-center gap-1 cursor-pointer"
                                 >
-                                  {language === 'bn' ? 'বাতিল' : 'Cancel'}
+                                  <UserX className="w-3 h-3" />
+                                  <span>{language === 'bn' ? 'আসতে পারবে না' : "Can't Come"}</span>
                                 </button>
                               </>
-                            ) : (
-                              <span className={`text-[10px] font-bold ${item.status === 'Completed' ? 'text-emerald-600' : 'text-slate-400'}`}>
-                                {item.status === 'Completed' ? (language === 'bn' ? 'সম্পন্ন' : 'Completed') : (language === 'bn' ? 'বাতিল' : 'Cancelled')}
+                            ) : item.status === 'Completed' ? (
+                              <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-100">
+                                {language === 'bn' ? 'সম্পন্ন' : 'Completed'}
                               </span>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                                  {language === 'bn' ? 'স্লট ফ্রি' : 'Slot Free'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreApp(item)}
+                                  title={language === 'bn' ? 'রোগী আসলে পুনরায় নির্ধারিত করুন' : 'Restore appointment if slot is still open'}
+                                  className="text-[10px] font-bold text-slate-600 hover:text-indigo-700 bg-slate-100 hover:bg-indigo-50 px-2 py-0.5 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>{language === 'bn' ? 'পুনরায় নিন' : 'Restore'}</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1279,7 +1606,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
             <div className="lg:col-span-5 space-y-6">
               <div className="glass-card p-6 rounded-3xl border border-white/60 shadow-sm bg-indigo-50/20">
                 <div className="flex items-center gap-2 mb-4">
-                  <FileText className="w-5.5 h-5.5 text-indigo-600 animate-pulse" />
+                  <FileText className="w-5.5 h-5.5 text-indigo-600" />
                   <div>
                     <h3 className="text-sm font-extrabold text-slate-800 tracking-tight">
                       {language === 'bn' ? 'ওষুধ বিতরণ ডেস্ক / Rx Checking' : 'Medicines Dispenser Desk'}
@@ -1336,7 +1663,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                               onClick={() => handlePrintLabel(latestPrescriptionData)}
                               className="bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] px-3 py-1.5 rounded-xl flex items-center gap-1 transition shadow-xs"
                             >
-                              <Printer className="w-3.5 h-3.5 animate-pulse mr-1" />
+                              <Printer className="w-3.5 h-3.5 mr-1" />
                               <span>{language === 'bn' ? 'প্রিন্ট রশিদ' : 'Print Rx Slip'}</span>
                             </button>
                           </div>
@@ -1494,8 +1821,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
               </div>
               
               <div className="mt-4 pt-3.5 border-t border-slate-100/60 flex items-center justify-between gap-1.5 text-[11px]">
-                <span className="bg-amber-50 text-amber-800 font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 border border-amber-200/50">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                <span className="bg-amber-50 text-amber-800 font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 border border-amber-200/50 tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                   {scheduledToday.length} {language === 'bn' ? 'বাকি' : 'pending'}
                 </span>
                 <span className="bg-emerald-50 text-emerald-800 font-extrabold px-2 py-0.5 rounded-lg flex items-center gap-1 border border-emerald-200/50">
@@ -1850,6 +2177,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
             </button>
           </div>
 
+          {scheduleNotice && (
+            <div className={`mb-4 p-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+              scheduleNotice.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}>
+              <span>{scheduleNotice.text}</span>
+              <button type="button" onClick={() => setScheduleNotice(null)} className="p-0.5 hover:opacity-70 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <div className="space-y-3.5 max-h-[400px] overflow-y-auto pr-1">
             {todayAppointmentsSorted.length === 0 ? (
               <div className="text-center py-12 border border-dashed border-white/50 rounded-2xl bg-white/30">
@@ -1870,20 +2210,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                     item.status === 'Completed' 
                       ? 'bg-white/20 border-white/40 opacity-75' 
                       : item.status === 'Cancelled'
-                        ? 'bg-rose-50/20 border-rose-100/30 opacity-60 line-through'
+                        ? 'bg-slate-50/70 border-slate-200/70 opacity-80'
                         : 'bg-white/50 border-white/70 hover:border-blue-200 hover:shadow-xs'
                   }`}
                 >
                   <div className="flex items-start space-x-3">
-                    <div className={`px-2.5 py-1.5 rounded-lg flex flex-col items-center justify-center font-semibold text-xs ${
+                    <div className={`px-2.5 py-1.5 rounded-lg flex flex-col items-center justify-center font-semibold text-xs tabular-nums ${
                       item.status === 'Completed' 
                         ? 'bg-slate-100 text-slate-600' 
                         : item.status === 'Cancelled'
-                          ? 'bg-rose-100 text-rose-650'
+                          ? 'bg-slate-100 text-slate-400 line-through'
                           : 'bg-blue-100/50 text-blue-700'
                     }`}>
                       <Clock className="w-3.5 h-3.5 mb-0.5" />
-                      <span>{item.time}</span>
+                      <span>{formatTime12h(item.time)}</span>
                     </div>
                     <div>
                       <h4 
@@ -1893,11 +2233,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                             setActiveTab('patients');
                           }
                         }}
-                        className="font-bold text-slate-800 hover:text-blue-600 cursor-pointer text-sm"
+                        className={`font-bold hover:text-blue-600 cursor-pointer text-sm ${
+                          item.status === 'Cancelled' ? 'text-slate-500 line-through' : 'text-slate-800'
+                        }`}
                       >
                         {item.patientName}
                       </h4>
-                      <p className="text-xs text-slate-500">{item.patientPhone}</p>
+                      <p className="text-xs text-slate-500 tabular-nums">{item.patientPhone}</p>
                       <span className="inline-block mt-1 text-[11px] bg-white/40 border border-white/65 text-slate-600 font-medium px-2 py-0.5 rounded-full">
                         {item.purpose || (language === 'bn' ? 'ডেন্টাল চেকআপ' : 'Dental Checkup')}
                       </span>
@@ -1909,17 +2251,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                       <button
                         id={`btn-complete-app-${item.id}`}
                         onClick={() => handleMarkAppCompleted(item.id)}
-                        className="bg-blue-600/10 hover:bg-blue-600/20 text-blue-750 text-xs px-2.5 py-1.5 rounded-lg font-bold transition flex items-center space-x-1 border border-blue-200/20"
+                        className="bg-blue-600/10 hover:bg-blue-600/20 text-blue-750 text-xs px-2.5 py-1.5 rounded-lg font-bold transition flex items-center space-x-1 border border-blue-200/20 cursor-pointer"
                       >
                         <span>✓</span>
                         <span>{language === 'bn' ? 'সম্পন্ন' : 'Complete'}</span>
                       </button>
                       <button
                         id={`btn-cancel-app-${item.id}`}
-                        onClick={() => handleCancelApp(item.id)}
-                        className="bg-rose-100/50 hover:bg-rose-100 text-rose-600 text-xs px-2.5 py-1.5 rounded-lg font-bold transition"
+                        onClick={() => handleReleaseSlot(item)}
+                        title={language === 'bn' ? 'রোগী আসতে না পারলে ক্লিক করুন — সময়টি আবার ফাঁকা হয়ে যাবে' : 'Patient cannot attend — click to free this slot'}
+                        className="bg-rose-100/60 hover:bg-rose-100 text-rose-700 text-xs px-2.5 py-1.5 rounded-lg font-bold transition flex items-center gap-1 cursor-pointer"
                       >
-                        {language === 'bn' ? 'বাতিল' : 'Cancel'}
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'আসতে পারবে না' : "Can't Come"}</span>
                       </button>
                     </div>
                   )}
@@ -1931,8 +2275,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                   )}
 
                   {item.status === 'Cancelled' && (
-                    <div className="text-xs font-semibold text-rose-500 self-end sm:self-center">
-                      <span>{t('cancelled')}</span>
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-lg">
+                        {language === 'bn' ? 'স্লট ফ্রি' : 'Slot Free'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreApp(item)}
+                        className="text-xs font-semibold text-slate-600 hover:text-blue-700 bg-slate-100 hover:bg-blue-50 px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{language === 'bn' ? 'পুনরায় নিন' : 'Restore'}</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -2143,92 +2497,109 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       
       {/* Visit Fee Collection Quick Modal */}
       {feeModalApp && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in font-sans animate-fade-in">
-          <div className="bg-white max-w-md w-full p-6 shadow-2xl border border-slate-100 rounded-3xl animate-scale-up relative">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3 mb-4">
-              <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
-                <CircleDollarSign className="w-5 h-5 text-amber-600" />
-                <span>{language === 'bn' ? 'পরামর্শ / ডেইলী ভিজিট ফি সংগ্রহ' : 'Collect Consultation Fee'}</span>
-              </h3>
-              <button 
-                type="button"
-                onClick={() => setFeeModalApp(null)} 
-                className="text-slate-400 hover:text-slate-600 outline-none p-1.5 hover:bg-slate-50 rounded-lg transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveVisitFee} className="space-y-4">
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
-                <p className="text-xs font-semibold text-slate-500">{language === 'bn' ? 'রোগীর নাম' : 'Patient Name'}</p>
-                <p className="text-sm font-black text-slate-800 mt-0.5">{feeModalApp.patientName}</p>
-                
-                <div className="grid grid-cols-2 gap-3 mt-2.5 pt-2.5 border-t border-slate-200/50">
-                  <div>
-                    <p className="text-[10px] font-semibold text-slate-500">{language === 'bn' ? 'সাক্ষাতের তারিখ' : 'Visit Date'}</p>
-                    <p className="text-xs font-bold text-slate-700 mt-0.5">{feeModalApp.date}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-semibold text-slate-500">{language === 'bn' ? 'সিরিয়াল সময়' : 'Serial Time'}</p>
-                    <p className="text-xs font-bold text-slate-700 mt-0.5">{feeModalApp.time}</p>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-500 mb-1.5">
-                  {language === 'bn' ? 'সংগৃহীত ফি এর পরিমাণ (টাকা ৳)' : 'Collected Fee Amount (৳)'}
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-2.5 font-bold text-slate-400 text-sm">৳</span>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    value={feeAmount}
-                    onChange={(e) => setFeeAmount(Number(e.target.value))}
-                    className="w-full border border-slate-205 rounded-xl pl-8 pr-4 py-2.5 text-xs font-bold focus:ring-2 focus:ring-amber-500 outline-none transition bg-white text-slate-800"
-                  />
-                </div>
-              </div>
-
-              {/* Suggestions quick pre-fills */}
-              <div className="flex flex-wrap gap-2">
-                {[0, 200, 300, 500, 800, 1000].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setFeeAmount(val)}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
-                      feeAmount === val 
-                        ? 'bg-amber-50 border-amber-400 text-amber-950 font-extrabold shadow-3xs' 
-                        : 'bg-white border-slate-200 text-slate-650 hover:bg-slate-50'
-                    }`}
-                  >
-                    ৳{val} {val === 0 ? (language === 'bn' ? '(ফ্রি)' : '(Free)') : ''}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex justify-end space-x-3 pt-3 border-t border-slate-100">
-                <button
+        <ModalPortal>
+          <div
+            onClick={() => setFeeModalApp(null)}
+            className="no-print fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[100] overflow-y-auto animate-fade-in font-sans"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 rounded-3xl animate-scale-up relative overflow-hidden my-auto"
+            >
+              <div className="flex justify-between items-center border-b border-slate-100 px-6 py-4 bg-slate-50/70 shrink-0">
+                <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                  <CircleDollarSign className="w-5 h-5 text-amber-600" />
+                  <span>{language === 'bn' ? 'পরামর্শ / ডেইলী ভিজিট ফি সংগ্রহ' : 'Collect Consultation Fee'}</span>
+                </h3>
+                <button 
                   type="button"
-                  onClick={() => setFeeModalApp(null)}
-                  className="bg-slate-100 hover:bg-slate-205 text-slate-650 font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                  onClick={() => setFeeModalApp(null)} 
+                  className="text-slate-400 hover:text-slate-600 outline-none p-1.5 hover:bg-slate-200/50 rounded-lg transition cursor-pointer"
                 >
-                  {language === 'bn' ? 'বাতিল' : 'Cancel'}
-                </button>
-                <button
-                  type="submit"
-                  className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition shadow-lg shadow-amber-200/45 cursor-pointer"
-                >
-                  {language === 'bn' ? 'ফি আদায় সম্পন্ন করুন' : 'Confirm & Collect'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSaveVisitFee} className="flex flex-col flex-1 min-h-0">
+                <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                  {feeError && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{feeError}</span>
+                    </div>
+                  )}
+
+                  <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                    <p className="text-xs font-semibold text-slate-500">{language === 'bn' ? 'রোগীর নাম' : 'Patient Name'}</p>
+                    <p className="text-sm font-black text-slate-800 mt-0.5">{feeModalApp.patientName}</p>
+                    
+                    <div className="grid grid-cols-2 gap-3 mt-2.5 pt-2.5 border-t border-slate-200/50">
+                      <div>
+                        <p className="text-[10px] font-semibold text-slate-500">{language === 'bn' ? 'সাক্ষাতের তারিখ' : 'Visit Date'}</p>
+                        <p className="text-xs font-bold text-slate-700 mt-0.5">{feeModalApp.date}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-semibold text-slate-500">{language === 'bn' ? 'সিরিয়াল সময়' : 'Serial Time'}</p>
+                        <p className="text-xs font-bold text-slate-700 mt-0.5">{feeModalApp.time}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5">
+                      {language === 'bn' ? 'সংগৃহীত ফি এর পরিমাণ (টাকা ৳)' : 'Collected Fee Amount (৳)'}
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-2.5 font-bold text-slate-400 text-sm">৳</span>
+                      <input
+                        type="number"
+                        required
+                        min="0"
+                        value={feeAmount}
+                        onChange={(e) => setFeeAmount(Number(e.target.value))}
+                        className="w-full border border-slate-205 rounded-xl pl-8 pr-4 py-2.5 text-xs font-bold focus:ring-2 focus:ring-amber-500 outline-none transition bg-white text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Suggestions quick pre-fills */}
+                  <div className="flex flex-wrap gap-2">
+                    {[0, 200, 300, 500, 800, 1000].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setFeeAmount(val)}
+                        className={`px-3 py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                          feeAmount === val 
+                            ? 'bg-amber-50 border-amber-400 text-amber-950 font-extrabold shadow-3xs' 
+                            : 'bg-white border-slate-200 text-slate-650 hover:bg-slate-50'
+                        }`}
+                      >
+                        ৳{val} {val === 0 ? (language === 'bn' ? '(ফ্রি)' : '(Free)') : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end space-x-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setFeeModalApp(null)}
+                    className="bg-slate-100 hover:bg-slate-205 text-slate-650 font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
+                  >
+                    {language === 'bn' ? 'বাতিল' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl transition shadow-lg shadow-amber-200/45 cursor-pointer"
+                  >
+                    {language === 'bn' ? 'ফি আদায় সম্পন্ন করুন' : 'Confirm & Collect'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

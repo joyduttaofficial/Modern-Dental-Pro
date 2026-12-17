@@ -7,26 +7,48 @@
   /* Custom Tailwind v4 Colors used across pages */
   --color-blue-105: #eff6ff;
   --color-blue-205: #bfdbfe;
+  --color-blue-250: #93c5fd;
   --color-blue-605: #2563eb;
   --color-blue-650: #1d4ed8;
   --color-blue-750: #1e40af;
+  --color-blue-755: #1e40af;
   --color-indigo-105: #e0e7ff;
+  --color-indigo-150: #c7d2fe;
+  --color-indigo-505: #6366f1;
   --color-indigo-650: #4f46e5;
+  --color-indigo-805: #3730a3;
+  --color-slate-105: #f1f5f9;
+  --color-slate-150: #e2e8f0;
   --color-slate-205: #e2e8f0;
   --color-slate-250: #cbd5e1;
+  --color-slate-350: #cbd5e1;
+  --color-slate-405: #94a3b8;
   --color-slate-450: #94a3b8;
   --color-slate-550: #64748b;
   --color-slate-605: #475569;
   --color-slate-650: #334155;
   --color-slate-705: #1e293b;
+  --color-slate-750: #1e293b;
+  --color-slate-755: #1e293b;
+  --color-slate-805: #0f172a;
   --color-slate-850: #0f172a;
+  --color-amber-250: #fde68a;
   --color-amber-605: #d97706;
+  --color-amber-750: #b45309;
+  --color-rose-250: #fecdd3;
   --color-rose-605: #e11d48;
   --color-rose-650: #be123c;
+  --color-rose-750: #be123c;
   --color-rose-850: #9f1239;
   --color-emerald-105: #d1fae5;
+  --color-emerald-250: #a7f3d0;
   --color-emerald-605: #059669;
   --color-emerald-705: #047857;
+  --color-emerald-750: #047857;
+  --color-emerald-850: #064e3b;
+  --color-teal-150: #99f6e4;
+  --color-teal-850: #115e59;
+  --color-sky-850: #075985;
 }
 
 @layer utilities {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { Transaction } from '../types';
+import { ModalPortal, ConfirmDialog } from './ModalPortal';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -9,15 +10,21 @@ import {
   Calendar, 
   Filter, 
   Receipt, 
-  DollarSign, 
   X, 
-  ChevronDown, 
-  FileSpreadsheet,
   ArrowUpRight,
   ArrowDownRight,
   Wallet,
-  Activity
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Printer
 } from 'lucide-react';
+import { formatBDT, getEffectivePermissions, getTodayLocalDate, printHtmlViaIframe } from '../utils/clinicalBilling';
+import {
+  collectTreatmentDuePayment,
+  getConfiguredPaymentMethods,
+  getUnsyncedLegacyTreatmentPaid,
+} from '../utils/treatmentPaymentSync';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -51,29 +58,39 @@ export const Transactions: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeSubTab, setActiveSubTab] = useState<'all' | 'patientDues'>('all');
 
+  const configuredPaymentMethods = getConfiguredPaymentMethods(clinicSettings);
+
   // Outstanding Dues Receive states
   const [selectedDuePatient, setSelectedDuePatient] = useState<any | null>(null);
   const [dueReceiveAmount, setDueReceiveAmount] = useState('');
+  const [duePaymentMethod, setDuePaymentMethod] = useState<string>(configuredPaymentMethods[0] || 'Cash');
+  const [dueNote, setDueNote] = useState('');
   const [isSubmittingDue, setIsSubmittingDue] = useState(false);
+  const [txError, setTxError] = useState('');
+  const [dueError, setDueError] = useState('');
+  const [pageFeedback, setPageFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [isDeletingTx, setIsDeletingTx] = useState(false);
 
   // Form State
   const [txType, setTxType] = useState<'income' | 'expense'>('expense');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [txPaymentMethod, setTxPaymentMethod] = useState<string>(configuredPaymentMethods[0] || 'Cash');
+  const [date, setDate] = useState(getTodayLocalDate());
   const [description, setDescription] = useState('');
 
   // Translations
   const trans = {
-    title: { bn: 'লেনদেন ও হিসাব বুক (Ledger & Financials)', en: 'Clinic Financial Ledger' },
-    subtitle: { bn: 'ক্লিনিকের আয়-ব্যয় এবং চিকিৎসা ফির হিসাব', en: 'Track clinical payments and day-to-day business expenses' },
+    title: { bn: 'আয়, ব্যয় ও ইনকাম রিপোর্ট', en: 'Income & Expense Report' },
+    subtitle: { bn: 'ট্রিটমেন্ট পেমেন্ট, বকেয়া আদায় এবং ক্লিনিক খরচের সম্পূর্ণ হিসাব', en: 'Unified treatment payments, due collections, and clinic expenses' },
     totalIncome: { bn: 'মোট আয় (Total Income)', en: 'Total Income' },
     totalExpense: { bn: 'মোট ব্যয় (Total Expense)', en: 'Total Expense' },
     netProfit: { bn: 'নিট লাভ (Net Profit)', en: 'Net Profit' },
-    treatmentIncome: { bn: 'চিকিৎসা ফি থেকে আয়', en: 'Treatment Clinical Fees' },
+    treatmentIncome: { bn: 'ট্রিটমেন্ট ও বকেয়া থেকে আয়', en: 'Treatment & Due Collections' },
     manualIncome: { bn: 'অন্যান্য উৎস থেকে আয়', en: 'Other Manual Incomes' },
-    addTxBtn: { bn: 'নতুন ভাউচার এন্ট্রি', en: 'New Transaction Entry' },
-    allTransactions: { bn: 'সকল লেনদেন বিবরণী', en: 'Transaction Statement Log' },
+    addTxBtn: { bn: 'নতুন ভাউচার এন্ট্রি', en: 'New Voucher Entry' },
+    allTransactions: { bn: 'সকল লেনদেন বিবরণী', en: 'Income & Expense Statement' },
     type: { bn: 'ধরন', en: 'Type' },
     amount: { bn: 'পরিমাণ (৳)', en: 'Amount (৳)' },
     category: { bn: 'ক্যাটাগরি', en: 'Category' },
@@ -104,41 +121,44 @@ export const Transactions: React.FC = () => {
     return trans[key][language === 'bn' ? 'bn' : 'en'];
   };
 
-  // Convert Treatment records to Virtual Income Transactions
+  // Emit virtual entries ONLY for unsynced legacy treatment payments so new/collected payments never double-count
   const treatmentIncomes: Transaction[] = treatments
-    .filter(t => t.paidAmount && Number(t.paidAmount) > 0)
-    .map(t => ({
+    .map((t) => ({ t, unsyncedAmt: getUnsyncedLegacyTreatmentPaid(t) }))
+    .filter(({ unsyncedAmt }) => unsyncedAmt > 0)
+    .map(({ t, unsyncedAmt }) => ({
       id: `treat_income_${t.id}`,
       type: 'income',
-      amount: Number(t.paidAmount),
-      category: language === 'bn' ? 'চিকিৎসা ফি (Clinical Fees)' : 'Clinical Fees',
+      amount: unsyncedAmt,
+      category: 'Treatment Fee',
       date: t.date,
       description: `${t.treatmentName} - ${t.patientName}`,
+      paymentMethod: t.paymentMethod || 'Cash',
       patientName: t.patientName,
+      patientId: t.patientId,
       relatedId: t.id,
       recordedBy: t.performedBy || 'system',
       recordedByName: t.performedByName || 'Doctor',
-      createdAt: t.date + 'T12:00:00.000Z'
+      createdAt: (t.date || getTodayLocalDate()) + 'T12:00:00.000Z'
     }));
 
-  // Combine virtual treatment incomes and manually logged transactions
+  // Combine legacy unsynced treatment incomes and dated ledger transactions
   const combinedAll: Transaction[] = [...treatmentIncomes, ...transactions];
 
-  // Helper to check date against selected period
+  // Helper to check date against selected period in local time
   const matchesPeriod = (txDateStr: string, period: string) => {
     if (period === 'all') return true;
-    
-    const txDate = new Date(txDateStr);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    if (!txDateStr) return false;
+    const todayStr = getTodayLocalDate();
 
     if (period === 'today') {
-      const txD = new Date(txDateStr);
-      return txD.toISOString().split('T')[0] === new Date().toISOString().split('T')[0];
+      return txDateStr === todayStr;
     }
 
+    const txDate = new Date(txDateStr + 'T00:00:00');
+    const today = new Date(todayStr + 'T00:00:00');
+
     if (period === 'week') {
-      const oneWeekAgo = new Date();
+      const oneWeekAgo = new Date(today);
       oneWeekAgo.setDate(today.getDate() - 7);
       return txDate >= oneWeekAgo;
     }
@@ -235,12 +255,16 @@ export const Transactions: React.FC = () => {
     .reduce((sum, curr) => sum + curr.amount, 0);
 
   const treatmentTotalIncome = periodFilteredAll
-    .filter(tx => tx.type === 'income' && tx.id.startsWith('treat_income_'))
+    .filter(
+      (tx) =>
+        tx.type === 'income' &&
+        (tx.id.startsWith('treat_income_') ||
+          tx.category === 'Treatment Fee' ||
+          tx.category === 'Due Payment Received')
+    )
     .reduce((sum, curr) => sum + curr.amount, 0);
 
-  const manualTotalIncome = periodFilteredAll
-    .filter(tx => tx.type === 'income' && !tx.id.startsWith('treat_income_'))
-    .reduce((sum, curr) => sum + curr.amount, 0);
+  const manualTotalIncome = totalIncome - treatmentTotalIncome;
 
   const netProfit = totalIncome - totalExpense;
 
@@ -266,7 +290,10 @@ export const Transactions: React.FC = () => {
   const past30Days = [...Array(30)].map((_, i) => {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    return d.toISOString().split('T')[0];
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
   }).reverse();
 
   past30Days.forEach(day => {
@@ -304,14 +331,20 @@ export const Transactions: React.FC = () => {
     "Others / অন্যান্য"
   ];
 
+  const showFeedback = (type: 'success' | 'error', msg: string) => {
+    setPageFeedback({ type, msg });
+    setTimeout(() => setPageFeedback(null), 4000);
+  };
+
   const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
+    setTxError('');
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
-      alert(language === 'bn' ? 'অনুগ্রহ করে সঠিক টাকা দিন' : 'Please enter a valid amount');
+      setTxError(language === 'bn' ? 'অনুগ্রহ করে সঠিক টাকা দিন' : 'Please enter a valid amount');
       return;
     }
     if (!category) {
-      alert(language === 'bn' ? 'অনুগ্রহ করে একটি ক্যাটাগরি সিলেক্ট করুন' : 'Please select a category');
+      setTxError(language === 'bn' ? 'অনুগ্রহ করে একটি ক্যাটাগরি সিলেক্ট করুন' : 'Please select a category');
       return;
     }
 
@@ -320,6 +353,7 @@ export const Transactions: React.FC = () => {
         type: txType,
         amount: Number(amount),
         category: category,
+        paymentMethod: txPaymentMethod || configuredPaymentMethods[0] || 'Cash',
         date: date,
         description: description,
         recordedBy: currentUser?.uid || 'anonymous',
@@ -329,66 +363,77 @@ export const Transactions: React.FC = () => {
       // Reset form & close
       setAmount('');
       setCategory('');
+      setTxPaymentMethod(configuredPaymentMethods[0] || 'Cash');
       setDescription('');
       setIsAddModalOpen(false);
+      showFeedback('success', language === 'bn' ? 'ভাউচার সফলভাবে সংরক্ষিত হয়েছে!' : 'Transaction saved successfully!');
     } catch (err) {
       console.error(err);
-      alert('Error saving transaction!');
+      setTxError(language === 'bn' ? 'ভাউচার সেভ করতে সমস্যা হয়েছে!' : 'Error saving transaction!');
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = (id: string) => {
     if (id.startsWith('treat_income_')) {
-      alert(language === 'bn' ? 'এই লেনদেনটি চিকিৎসা রেকর্ড থেকে স্বয়ংক্রিয়ভাবে এসেছে। এটি ডিলিট করতে চাইলে সংশ্লিষ্ট ট্রিটমেন্ট হিস্টোরি এডিট বা ডিলিট করুন।' : 'This is an automatic clinical payment. To delete or modify, please update the Treatment record itself.');
+      showFeedback('error', language === 'bn' ? 'এই লেনদেনটি চিকিৎসা রেকর্ড থেকে স্বয়ংক্রিয়ভাবে এসেছে। এটি ডিলিট করতে চাইলে সংশ্লিষ্ট ট্রিটমেন্ট হিস্টোরি এডিট বা ডিলিট করুন।' : 'This is an automatic clinical payment. To delete or modify, please update the Treatment record itself.');
       return;
     }
-    if (confirm(language === 'bn' ? 'আপনি কি লেনদেনটি ডিলিট করতে চান?' : 'Are you sure you want to delete this transaction record?')) {
-      await deleteTransaction(id);
+    setDeleteTargetId(id);
+  };
+
+  const handleConfirmDeleteTx = async () => {
+    if (!deleteTargetId) return;
+    setIsDeletingTx(true);
+    try {
+      await deleteTransaction(deleteTargetId);
+      setDeleteTargetId(null);
+      showFeedback('success', language === 'bn' ? 'লেনদেন ডিলিট করা হয়েছে।' : 'Transaction deleted.');
+    } catch (err) {
+      console.error(err);
+      showFeedback('error', language === 'bn' ? 'লেনদেন ডিলিট করা যায়নি।' : 'Could not delete transaction.');
+    } finally {
+      setIsDeletingTx(false);
     }
   };
 
   const handleReceiveDue = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDueError('');
     if (!selectedDuePatient || !dueReceiveAmount) return;
     const amountToApply = Number(dueReceiveAmount);
     if (isNaN(amountToApply) || amountToApply <= 0) {
-      alert(language === 'bn' ? 'অনুগ্রহ করে সঠিক টাকা দিন!' : 'Please enter a valid payment amount!');
+      setDueError(language === 'bn' ? 'অনুগ্রহ করে সঠিক টাকা দিন!' : 'Please enter a valid payment amount!');
       return;
     }
 
     setIsSubmittingDue(true);
     try {
-      // Get all unpaid treatments for this patient
-      const patientUnpaidTreatments = treatments
-        .filter(t => t.patientId === selectedDuePatient.patientId)
-        .map(t => ({
-          ...t,
-          due: (Number(t.cost) || 0) - (Number(t.paidAmount) || 0)
-        }))
-        .filter(t => t.due > 0)
-        .sort((a, b) => a.date.localeCompare(b.date)); // Oldest first
+      const result = await collectTreatmentDuePayment({
+        treatments,
+        updateTreatment,
+        addTransaction,
+        patientId: selectedDuePatient.patientId,
+        patientName: selectedDuePatient.patientName,
+        amount: amountToApply,
+        paymentMethod: duePaymentMethod,
+        note: dueNote,
+        currentUser,
+        language,
+      });
 
-      let remaining = amountToApply;
-      for (const t of patientUnpaidTreatments) {
-        if (remaining <= 0) break;
-        const pay = Math.min(remaining, t.due);
-        const nextPaid = (Number(t.paidAmount) || 0) + pay;
-        
-        // Update treatment
-        await updateTreatment(t.id, {
-          paidAmount: nextPaid,
-          status: nextPaid >= t.cost ? 'Completed' : t.status
-        });
-        remaining -= pay;
-      }
-
-      // Success
       setSelectedDuePatient(null);
       setDueReceiveAmount('');
-      alert(language === 'bn' ? 'বকেয়া পেমেন্ট সফলভাবে গ্রহণ করা হয়েছে!' : 'Due payment received and logged successfully!');
-    } catch (err) {
+      setDueNote('');
+      setDuePaymentMethod('Cash');
+      showFeedback(
+        'success',
+        language === 'bn'
+          ? `${formatBDT(result.appliedAmount)} বকেয়া আদায় ও আয় রিপোর্টে যুক্ত হয়েছে!`
+          : `${formatBDT(result.appliedAmount)} collected and added to Income Report!`
+      );
+    } catch (err: any) {
       console.error(err);
-      alert(language === 'bn' ? 'ত্রুটি ঘটেছে, আবার চেষ্টা করুন।' : 'Error receiving due, please try again.');
+      setDueError(err?.message || (language === 'bn' ? 'ত্রুটি ঘটেছে, আবার চেষ্টা করুন।' : 'Error receiving due, please try again.'));
     } finally {
       setIsSubmittingDue(false);
     }
@@ -397,7 +442,58 @@ export const Transactions: React.FC = () => {
   // Get distinct categories in current view for filtering dropdown
   const distinctCategories = Array.from(new Set(combinedAll.map(t => t.category))).filter(Boolean);
 
-  const canManage = currentUser?.role === 'admin' || (currentUser?.permissions?.canManageTransactions ?? (currentUser?.role === 'doctor'));
+  const effPerms = getEffectivePermissions(currentUser);
+  const canManage = Boolean(
+    effPerms.canManageTransactions ||
+      effPerms.canRecordPayments ||
+      effPerms.canViewFinancialReports ||
+      currentUser?.role === 'receptionist'
+  );
+
+  const handlePrintIncomeReport = () => {
+    const clinicName = clinicSettings?.clinicName || 'Modern Dental Pro';
+    const rowsHtml = filteredList
+      .slice(0, 120)
+      .map(
+        (tx) => `<tr>
+          <td>${tx.date}</td>
+          <td>${tx.type === 'income' ? 'INCOME' : 'EXPENSE'}</td>
+          <td>${tx.category}${tx.paymentMethod ? ` (${tx.paymentMethod})` : ''}</td>
+          <td>${(tx.description || '-').replace(/</g, '&lt;')}</td>
+          <td style="text-align:right;font-weight:700;color:${tx.type === 'income' ? '#047857' : '#dc2626'}">${formatBDT(tx.amount)}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${clinicName} - Income Report</title>
+    <style>
+      @page { size: A4; margin: 14mm; }
+      body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; padding: 16px; }
+      h1 { margin: 0 0 4px; font-size: 20px; }
+      .sub { color: #475569; font-size: 12px; margin-bottom: 16px; }
+      .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+      .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; font-variant-numeric: tabular-nums; }
+      .kpi span { font-size: 10px; text-transform: uppercase; color: #64748b; display: block; }
+      .kpi strong { font-size: 16px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+      th { background: #f1f5f9; text-align: left; padding: 7px 8px; border-bottom: 1px solid #cbd5e1; font-size: 11px; text-transform: uppercase; }
+      td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; }
+    </style></head><body>
+      <h1>${clinicName} — ${language === 'bn' ? 'আয় ও ব্যয় রিপোর্ট' : 'Income & Expense Report'}</h1>
+      <div class="sub">${language === 'bn' ? 'প্রিন্টের তারিখ' : 'Printed'}: ${getTodayLocalDate()} · Period: ${filterPeriod.toUpperCase()}</div>
+      <div class="kpis">
+        <div class="kpi"><span>${language === 'bn' ? 'মোট আয়' : 'Total Income'}</span><strong>${formatBDT(totalIncome)}</strong></div>
+        <div class="kpi"><span>${language === 'bn' ? 'মোট ব্যয়' : 'Total Expense'}</span><strong>${formatBDT(totalExpense)}</strong></div>
+        <div class="kpi"><span>${language === 'bn' ? 'নিট লাভ' : 'Net Profit'}</span><strong>${formatBDT(netProfit)}</strong></div>
+        <div class="kpi"><span>${language === 'bn' ? 'বকেয়া পাওনা' : 'Outstanding Dues'}</span><strong>${formatBDT(totalOutstandingDues)}</strong></div>
+      </div>
+      <table>
+        <thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Description</th><th style="text-align:right">Amount</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </body></html>`;
+    printHtmlViaIframe(html);
+  };
 
   return (
     <div className="space-y-6">
@@ -411,19 +507,42 @@ export const Transactions: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-500 mt-1">{getT('subtitle')}</p>
         </div>
-        
-        {canManage && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          {pageFeedback && (
+            <div className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border shadow-xs ${
+              pageFeedback.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-rose-50 text-rose-800 border-rose-200'
+            }`}>
+              {pageFeedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+              <span>{pageFeedback.msg}</span>
+            </div>
+          )}
+
           <button
-            onClick={() => {
-              setTxType('expense');
-              setIsAddModalOpen(true);
-            }}
-            className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg shadow-blue-100 transition"
+            type="button"
+            onClick={handlePrintIncomeReport}
+            className="flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold px-3.5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4.5 h-4.5" />
-            <span>{getT('addTxBtn')}</span>
+            <Printer className="w-4 h-4" />
+            <span>{language === 'bn' ? 'রিপোর্ট প্রিন্ট' : 'Print Report'}</span>
           </button>
-        )}
+
+          {canManage && (
+            <button
+              onClick={() => {
+                setTxError('');
+                setTxType('expense');
+                setIsAddModalOpen(true);
+              }}
+              className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg shadow-blue-100 transition cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4.5 h-4.5" />
+              <span>{getT('addTxBtn')}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Date Period Selector Header block */}
@@ -702,6 +821,7 @@ export const Transactions: React.FC = () => {
                           onClick={() => {
                             setSelectedDuePatient(due);
                             setDueReceiveAmount(due.dueAmount.toString());
+                            setDuePaymentMethod(configuredPaymentMethods[0] || 'Cash');
                           }}
                           className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] px-3.5 py-1.5 rounded-xl shadow-xs transition transform hover:scale-105 cursor-pointer"
                         >
@@ -766,20 +886,27 @@ export const Transactions: React.FC = () => {
 
                       {/* Category */}
                       <td className="px-6 py-3.5 font-semibold text-slate-600">
-                        {tx.category.split(' / ')[language === 'bn' ? 1 : 0] || tx.category}
+                        <div>{tx.category.split(' / ')[language === 'bn' ? 1 : 0] || tx.category}</div>
+                        {tx.paymentMethod && (
+                          <span className="inline-block mt-0.5 text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                            {tx.paymentMethod}
+                          </span>
+                        )}
                       </td>
 
                       {/* Date */}
-                      <td className="px-6 py-3.5 font-medium text-slate-500">
+                      <td className="px-6 py-3.5 font-medium text-slate-500 tabular-nums">
                         {tx.date}
                       </td>
 
                       {/* Description / Related Patient */}
                       <td className="px-6 py-3.5 font-medium text-slate-800 max-w-xs truncate" title={tx.description}>
                         {tx.description || '-'}
-                        {isClinicalIncome && (
+                        {(isClinicalIncome || tx.category === 'Treatment Fee' || tx.category === 'Due Payment Received') && (
                           <span className="block text-[10px] text-blue-600 font-bold mt-0.5">
-                            {language === 'bn' ? '● অটো-সংযুক্ত ট্রিটমেন্ট' : '● Auto clinical fee'}
+                            {tx.category === 'Due Payment Received'
+                              ? language === 'bn' ? '● বকেয়া আদায়' : '● Due payment collected'
+                              : language === 'bn' ? '● ট্রিটমেন্ট পেমেন্ট' : '● Treatment payment'}
                           </span>
                         )}
                       </td>
@@ -830,302 +957,379 @@ export const Transactions: React.FC = () => {
 
     {/* Add Custom Voucher Entry Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
-            
-            {/* Modal Header */}
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
-              <h3 className="text-sm font-extrabold text-slate-800 tracking-tight flex items-center gap-1.5">
-                <Receipt className="w-5 h-5 text-blue-600" />
-                {getT('addTxBtn')}
-              </h3>
-              <button
-                onClick={() => setIsAddModalOpen(false)}
-                className="p-1.5 hover:bg-slate-200/50 text-slate-450 hover:text-slate-850 rounded-lg transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Form */}
-            <form onSubmit={handleAddTransaction} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-[100] bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in"
+            onClick={() => setIsAddModalOpen(false)}
+          >
+            <div
+              className="bg-white rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 my-auto animate-scale-up"
+              onClick={(e) => e.stopPropagation()}
+            >
               
-              {/* Type Switcher */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1.5">{language === 'bn' ? 'লেনদেনের ধরন' : 'Voucher Type'}</label>
-                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTxType('expense');
-                      setCategory('');
-                    }}
-                    className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${txType === 'expense' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                  >
-                    <ArrowDownRight className="w-4 h-4 text-rose-500" />
-                    {getT('filterExpenseOnly')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTxType('income');
-                      setCategory('');
-                    }}
-                    className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${txType === 'income' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                  >
-                    <ArrowUpRight className="w-4 h-4 text-emerald-500" />
-                    {getT('filterIncomeOnly')}
-                  </button>
-                </div>
-              </div>
-
-              {/* Amount BDT */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('amount')}</label>
-                <input
-                  type="number"
-                  required
-                  placeholder={getT('placeholderAmount')}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-bold"
-                />
-              </div>
-
-              {/* Category Select */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('category')}</label>
-                {txType === 'expense' ? (
-                  <select
-                    required
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold cursor-pointer"
-                  >
-                    <option value="">{getT('selectCat')}</option>
-                    {activeExpenseCategories.map(cat => (
-                      <option key={cat} value={cat}>
-                        {cat.split(' / ')[language === 'bn' ? 1 : 0] || cat}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    required
-                    placeholder={language === 'bn' ? 'আয়ের খাত (যেমন: ট্রেনিং ফিস, পার্টনার ইনভেস্টমেন্ট)' : 'Income stream (e.g. consulting, pharmacy)'}
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold"
-                  />
-                )}
-              </div>
-
-              {/* Custom Category Input if Expense & want custom name */}
-              {txType === 'expense' && (
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">{getT('customCat')}</label>
-                  <input
-                    type="text"
-                    placeholder={language === 'bn' ? 'অন্য কোনো খাতের নাম লিখুন' : 'Enter alternative expense name'}
-                    onChange={(e) => {
-                      if (e.target.value.trim()) {
-                        setCategory(e.target.value);
-                      }
-                    }}
-                    className="w-full bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold"
-                  />
-                </div>
-              )}
-
-              {/* Date Input */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('date')}</label>
-                <input
-                  type="date"
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-medium"
-                />
-              </div>
-
-              {/* Description Input */}
-              <div>
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('desc')}</label>
-                <textarea
-                  placeholder={getT('placeholderDesc')}
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white"
-                />
-              </div>
-
-              {/* Form Buttons */}
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              {/* Modal Header */}
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
+                <h3 className="text-sm font-extrabold text-slate-800 tracking-tight flex items-center gap-1.5">
+                  <Receipt className="w-5 h-5 text-blue-600" />
+                  {getT('addTxBtn')}
+                </h3>
                 <button
-                  type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition"
+                  className="p-1.5 hover:bg-slate-200/50 text-slate-450 hover:text-slate-850 rounded-lg transition cursor-pointer"
                 >
-                  {getT('cancel')}
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold bg-blue-650 hover:bg-blue-750 text-white rounded-xl transition shadow-lg shadow-blue-100"
-                >
-                  {getT('saveTx')}
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
-            </form>
+              {/* Modal Form */}
+              <form onSubmit={handleAddTransaction} className="p-6 space-y-4 overflow-y-auto flex-1">
+                {txError && (
+                  <div className="bg-rose-50 border-l-4 border-rose-500 p-2.5 rounded-xl text-xs font-semibold text-rose-800">
+                    {txError}
+                  </div>
+                )}
+                
+                {/* Type Switcher */}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1.5">{language === 'bn' ? 'লেনদেনের ধরন' : 'Voucher Type'}</label>
+                  <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxType('expense');
+                        setCategory('');
+                      }}
+                      className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${txType === 'expense' ? 'bg-white text-rose-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      <ArrowDownRight className="w-4 h-4 text-rose-500" />
+                      {getT('filterExpenseOnly')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxType('income');
+                        setCategory('');
+                      }}
+                      className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${txType === 'income' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      <ArrowUpRight className="w-4 h-4 text-emerald-500" />
+                      {getT('filterIncomeOnly')}
+                    </button>
+                  </div>
+                </div>
 
+                {/* Amount BDT */}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('amount')}</label>
+                  <input
+                    type="number"
+                    required
+                    placeholder={getT('placeholderAmount')}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-bold"
+                  />
+                </div>
+
+                {/* Category Select */}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('category')}</label>
+                  {txType === 'expense' ? (
+                    <select
+                      required
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold cursor-pointer"
+                    >
+                      <option value="">{getT('selectCat')}</option>
+                      {activeExpenseCategories.map(cat => (
+                        <option key={cat} value={cat}>
+                          {cat.split(' / ')[language === 'bn' ? 1 : 0] || cat}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      placeholder={language === 'bn' ? 'আয়ের খাত (যেমন: কনসালটেশন ফি, পার্টনার ইনভেস্টমেন্ট)' : 'Income stream (e.g. consulting, dental lab)'}
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold"
+                    />
+                  )}
+                </div>
+
+                {/* Custom Category Input if Expense & want custom name */}
+                {txType === 'expense' && (
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">{getT('customCat')}</label>
+                    <input
+                      type="text"
+                      placeholder={language === 'bn' ? 'অন্য কোনো খাতের নাম লিখুন' : 'Enter alternative expense name'}
+                      onChange={(e) => {
+                        if (e.target.value.trim()) {
+                          setCategory(e.target.value);
+                        }
+                      }}
+                      className="w-full bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold"
+                    />
+                  </div>
+                )}
+
+                {/* Date & Payment Method */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('date')}</label>
+                    <input
+                      type="date"
+                      required
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{language === 'bn' ? 'পেমেন্ট মাধ্যম' : 'Payment Method'}</label>
+                    <select
+                      value={txPaymentMethod}
+                      onChange={(e) => setTxPaymentMethod(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white font-semibold cursor-pointer"
+                    >
+                      {configuredPaymentMethods.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Description Input */}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{getT('desc')}</label>
+                  <textarea
+                    placeholder={getT('placeholderDesc')}
+                    rows={2}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-hidden focus:border-blue-500 focus:bg-white"
+                  />
+                </div>
+
+                {/* Form Buttons */}
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddModalOpen(false)}
+                    className="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  >
+                    {getT('cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-bold bg-blue-650 hover:bg-blue-750 text-white rounded-xl transition shadow-lg shadow-blue-100 cursor-pointer"
+                  >
+                    {getT('saveTx')}
+                  </button>
+                </div>
+
+              </form>
+
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Receive Patient Due Modal */}
       {selectedDuePatient && (
-        <div className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 animate-in zoom-in-95 duration-150">
-            
-            {/* Header */}
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
-              <h3 className="text-sm font-extrabold text-slate-800 tracking-tight flex items-center gap-1.5">
-                <Receipt className="w-5 h-5 text-emerald-600" />
-                {language === 'bn' ? 'বকেয়া পেমেন্ট সংগ্রহ' : 'Receive Patient Due Amount'}
-              </h3>
-              <button
-                onClick={() => {
-                  setSelectedDuePatient(null);
-                  setDueReceiveAmount('');
-                }}
-                className="p-1.5 hover:bg-slate-200/50 text-slate-450 hover:text-slate-850 rounded-lg transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Content & Form */}
-            <form onSubmit={handleReceiveDue} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-[100] bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in"
+            onClick={() => {
+              setSelectedDuePatient(null);
+              setDueReceiveAmount('');
+            }}
+          >
+            <div
+              className="bg-white rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 my-auto animate-scale-up"
+              onClick={(e) => e.stopPropagation()}
+            >
               
-              {/* Patient Quick Details Card */}
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100/80 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{language === 'bn' ? 'রোগী' : 'Patient'}</span>
-                  <span className="text-xs font-extrabold text-slate-850">{selectedDuePatient.patientName}</span>
-                </div>
-                {selectedDuePatient.phone && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{language === 'bn' ? 'মোবাইল' : 'Phone'}</span>
-                    <span className="text-xs font-semibold text-slate-650">{selectedDuePatient.phone}</span>
-                  </div>
-                )}
-                <div className="border-t border-slate-200/60 pt-2 flex justify-between items-center">
-                  <span className="text-[10px] text-rose-800 font-bold uppercase tracking-wider">{language === 'bn' ? 'সর্বমোট বকেয়া পাওনা' : 'Total Outstanding Due'}</span>
-                  <span className="text-sm font-black text-rose-600">৳ {selectedDuePatient.dueAmount.toLocaleString()}</span>
-                </div>
+              {/* Header */}
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
+                <h3 className="text-sm font-extrabold text-slate-800 tracking-tight flex items-center gap-1.5">
+                  <Receipt className="w-5 h-5 text-emerald-600" />
+                  {language === 'bn' ? 'বকেয়া পেমেন্ট সংগ্রহ' : 'Receive Patient Due Amount'}
+                </h3>
+                <button
+                  onClick={() => {
+                    setSelectedDuePatient(null);
+                    setDueReceiveAmount('');
+                  }}
+                  className="p-1.5 hover:bg-slate-200/50 text-slate-450 hover:text-slate-850 rounded-lg transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              {/* Amount Input */}
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">{language === 'bn' ? 'সংগৃহীত টাকা (৳)' : 'Amount Received (৳)'}</label>
-                <input
-                  type="number"
-                  value={dueReceiveAmount}
-                  onChange={(e) => setDueReceiveAmount(e.target.value)}
-                  max={selectedDuePatient.dueAmount}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs font-bold focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition"
-                  placeholder={language === 'bn' ? 'টাকার পরিমাণ লিখুন' : 'Enter received amount'}
-                  required
-                />
-                <div className="flex flex-wrap gap-2 pt-1">
+              {/* Content & Form */}
+              <form onSubmit={handleReceiveDue} className="p-6 space-y-4 overflow-y-auto flex-1">
+                {dueError && (
+                  <div className="bg-rose-50 border-l-4 border-rose-500 p-2.5 rounded-xl text-xs font-semibold text-rose-800">
+                    {dueError}
+                  </div>
+                )}
+                
+                {/* Patient Quick Details Card */}
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100/80 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{language === 'bn' ? 'রোগী' : 'Patient'}</span>
+                    <span className="text-xs font-extrabold text-slate-850">{selectedDuePatient.patientName}</span>
+                  </div>
+                  {selectedDuePatient.phone && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">{language === 'bn' ? 'মোবাইল' : 'Phone'}</span>
+                      <span className="text-xs font-semibold text-slate-650">{selectedDuePatient.phone}</span>
+                    </div>
+                  )}
+                  <div className="border-t border-slate-200/60 pt-2 flex justify-between items-center">
+                    <span className="text-[10px] text-rose-800 font-bold uppercase tracking-wider">{language === 'bn' ? 'সর্বমোট বকেয়া পাওনা' : 'Total Outstanding Due'}</span>
+                    <span className="text-sm font-black text-rose-600">৳ {selectedDuePatient.dueAmount.toLocaleString()}</span>
+                  </div>
+                </div>
+
+                {/* Amount & Payment Method */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">{language === 'bn' ? 'সংগৃহীত টাকা (৳)' : 'Amount Received (৳)'}</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={dueReceiveAmount}
+                      onChange={(e) => setDueReceiveAmount(e.target.value)}
+                      max={selectedDuePatient.dueAmount}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition tabular-nums"
+                      placeholder={language === 'bn' ? 'টাকার পরিমাণ লিখুন' : 'Enter received amount'}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">{language === 'bn' ? 'মাধ্যম' : 'Method'}</label>
+                    <select
+                      value={duePaymentMethod}
+                      onChange={(e) => setDuePaymentMethod(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition"
+                    >
+                      {configuredPaymentMethods.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => setDueReceiveAmount(selectedDuePatient.dueAmount.toString())}
                     className="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold transition cursor-pointer"
                   >
-                    {language === 'bn' ? 'সম্পূর্ণ বকেয়া পরিষদ' : 'Receive Full Outstanding'}
+                    {language === 'bn' ? 'সম্পূর্ণ বকেয়া পরিশোধ' : 'Receive Full Outstanding'}
                   </button>
                 </div>
-              </div>
-
-              {/* Real-time Ledger Simulation / Auto distribution */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <h4 className="text-[10px] font-bold text-slate-450 uppercase tracking-widest">{language === 'bn' ? 'অটো-বিতরণ বিবরণী' : 'Payment Distribution Breakdown'}</h4>
-                
-                <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl bg-slate-50/30 overflow-hidden text-xs">
-                  {treatments
-                    .filter(t => t.patientId === selectedDuePatient.patientId)
-                    .map(t => ({
-                      ...t,
-                      due: (Number(t.cost) || 0) - (Number(t.paidAmount) || 0)
-                    }))
-                    .filter(t => t.due > 0)
-                    .sort((a, b) => a.date.localeCompare(b.date))
-                    .map((t, idx, arr) => {
-                      // Calculate simulation
-                      let cumulativeInput = Number(dueReceiveAmount) || 0;
-                      // Subtract previous payments
-                      for (let i = 0; i < idx; i++) {
-                        const prevDue = arr[i].due;
-                        cumulativeInput = Math.max(0, cumulativeInput - prevDue);
-                      }
-                      const paidThisTime = Math.min(cumulativeInput, t.due);
-                      const nextDue = t.due - paidThisTime;
-
-                      return (
-                        <div key={t.id} className="p-3 flex justify-between items-center hover:bg-white transition gap-2">
-                          <div>
-                            <p className="font-bold text-slate-800">{t.treatmentName}</p>
-                            <p className="text-[9px] text-slate-400 font-semibold">{t.date}</p>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-medium text-slate-500">
-                              {language === 'bn' ? 'বকেয়া ছিল:' : 'Due:'} ৳ {t.due.toLocaleString()}
-                            </p>
-                            {paidThisTime > 0 && (
-                              <p className="text-[10px] text-emerald-600 font-extrabold">
-                                {language === 'bn' ? 'জমা:' : 'Paid:'} +৳ {paidThisTime.toLocaleString()}
-                              </p>
-                            )}
-                            <p className="text-[10px] text-slate-650 font-bold">
-                              {language === 'bn' ? 'নতুন বকেয়া:' : 'Remaining:'} ৳ {nextDue.toLocaleString()}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })}
+                <div>
+                  <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{language === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (Optional)'}</label>
+                  <input
+                    type="text"
+                    value={dueNote}
+                    onChange={(e) => setDueNote(e.target.value)}
+                    placeholder={language === 'bn' ? 'যেমন: কাউন্টার নগদ বা বিকাশ রেফারেন্স' : 'e.g., Counter cash or bKash ref'}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs"
+                  />
                 </div>
-              </div>
 
-              {/* Form Buttons */}
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDuePatient(null);
-                    setDueReceiveAmount('');
-                  }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition cursor-pointer"
-                >
-                  {language === 'bn' ? 'বাতিল' : 'Cancel'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingDue}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition cursor-pointer flex items-center gap-1"
-                >
-                  {isSubmittingDue ? '...' : (language === 'bn' ? 'পেমেন্ট কনফার্ম করুন' : 'Confirm & Log Payment')}
-                </button>
-              </div>
+                {/* Real-time Ledger Simulation / Auto distribution */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <h4 className="text-[10px] font-bold text-slate-450 uppercase tracking-widest">{language === 'bn' ? 'অটো-বিতরণ বিবরণী' : 'Payment Distribution Breakdown'}</h4>
+                  
+                  <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl bg-slate-50/30 overflow-hidden text-xs">
+                    {treatments
+                      .filter(t => t.patientId === selectedDuePatient.patientId)
+                      .map(t => ({
+                        ...t,
+                        due: (Number(t.cost) || 0) - (Number(t.paidAmount) || 0)
+                      }))
+                      .filter(t => t.due > 0)
+                      .sort((a, b) => a.date.localeCompare(b.date))
+                      .map((t, idx, arr) => {
+                        let cumulativeInput = Number(dueReceiveAmount) || 0;
+                        for (let i = 0; i < idx; i++) {
+                          const prevDue = arr[i].due;
+                          cumulativeInput = Math.max(0, cumulativeInput - prevDue);
+                        }
+                        const paidThisTime = Math.min(cumulativeInput, t.due);
+                        const nextDue = t.due - paidThisTime;
 
-            </form>
+                        return (
+                          <div key={t.id} className="p-3 flex justify-between items-center hover:bg-white transition gap-2">
+                            <div>
+                              <p className="font-bold text-slate-800">{t.treatmentName}</p>
+                              <p className="text-[9px] text-slate-400 font-semibold">{t.date}</p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-medium text-slate-500">
+                                {language === 'bn' ? 'বকেয়া ছিল:' : 'Due:'} ৳ {t.due.toLocaleString()}
+                              </p>
+                              {paidThisTime > 0 && (
+                                <p className="text-[10px] text-emerald-600 font-extrabold">
+                                  {language === 'bn' ? 'জমা:' : 'Paid:'} +৳ {paidThisTime.toLocaleString()}
+                                </p>
+                              )}
+                              <p className="text-[10px] text-slate-650 font-bold">
+                                {language === 'bn' ? 'নতুন বকেয়া:' : 'Remaining:'} ৳ {nextDue.toLocaleString()}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
 
+                {/* Form Buttons */}
+                <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDuePatient(null);
+                      setDueReceiveAmount('');
+                    }}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition cursor-pointer"
+                  >
+                    {language === 'bn' ? 'বাতিল' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingDue}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition cursor-pointer flex items-center gap-1"
+                  >
+                    {isSubmittingDue ? '...' : (language === 'bn' ? 'পেমেন্ট কনফার্ম করুন' : 'Confirm & Log Payment')}
+                  </button>
+                </div>
+
+              </form>
+
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTargetId)}
+        title={language === 'bn' ? 'লেনদেন মুছে ফেলুন' : 'Delete Transaction'}
+        message={language === 'bn' ? 'আপনি কি লেনদেনটি ডিলিট করতে চান?' : 'Are you sure you want to delete this transaction record?'}
+        confirmLabel={isDeletingTx ? '...' : (language === 'bn' ? 'হ্যাঁ, মুছে ফেলুন' : 'Yes, Delete')}
+        cancelLabel={getT('cancel')}
+        isProcessing={isDeletingTx}
+        onConfirm={handleConfirmDeleteTx}
+        onCancel={() => setDeleteTargetId(null)}
+      />
 
     </div>
   );

@@ -12,7 +12,8 @@ import {
   where,
   deleteField,
   query,
-  orderBy
+  orderBy,
+  limit
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { hashPassword, verifyPassword } from '../utils/authCrypto';
@@ -23,17 +24,75 @@ import {
   Treatment, 
   Appointment, 
   Prescription,
-  UserPermissions,
   ClinicSettings,
-  Transaction
+  Transaction,
+  ClinicalTreatmentLog,
+  TreatmentLogAttachment,
+  TreatmentFee,
+  Invoice,
+  InvoiceItem,
+  Payment,
+  PaymentVerification,
+  Refund,
+  FeeWaiver,
+  FeeAdjustment,
+  PaymentAuditLog,
+  PaymentMethod,
+  ClinicBranch,
+  DoctorProfile,
+  DoctorLeaveRequest,
+  ClinicHoliday,
+  DoctorAttendanceRecord,
+  DoctorCommissionRule,
+  DoctorCommissionLedger,
+  PatientDoctorAssignment,
+  DoctorReferral,
+  TreatmentCollaborator,
+  ClinicRoom,
+  DentalChair,
+  ClinicEquipment,
+  TechnicianProfile,
+  MaintenanceTicket,
+  MaintenanceExpense,
+  PharmacyItem,
+  ClinicNotification,
+  NotificationSettings,
+  LoginActivityRecord,
+  SystemAuditLog,
+  BackupRecord,
+  AttendanceStatus,
+  MaintenanceTicketStatus,
+  EquipmentCondition,
+  CompensationModel,
+  NotificationCategory,
+  NotificationChannel,
+  UserRole,
 } from '../types';
 import { translations } from '../dictionary';
+import { generateDocCode, getTodayLocalDate } from '../utils/clinicalBilling';
+import {
+  addTreatmentAttachmentTx,
+  applyFeeDiscountOrAdjustmentTx,
+  approveFeeWaiverTx,
+  approvePaymentRefundTx,
+  createClinicalTreatmentLogTx,
+  createFeeForTreatmentLogTx,
+  CreateClinicalLogInput,
+  generateInvoiceForFeesTx,
+  recordTreatmentPaymentTx,
+  updateClinicalTreatmentLogTx,
+  verifyOrRejectPaymentTx
+} from '../utils/clinicalService';
+import * as ops from '../utils/operationsService';
+import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 
 interface AppContextType {
   language: Language;
   setLanguage: (lang: Language) => void;
   currentUser: UserProfile | null;
   setCurrentUser: (user: UserProfile | null) => void;
+  activeBranchId: string;
+  setActiveBranchId: (branchId: string) => void;
   patients: Patient[];
   appointments: Appointment[];
   treatments: Treatment[];
@@ -43,6 +102,43 @@ interface AppContextType {
   clinicSettings: ClinicSettings | null;
   loading: boolean;
   hasSuperAdmin: boolean;
+
+  // Clinical Treatment Logs & Cleared Fees Module State
+  clinicalLogs: ClinicalTreatmentLog[];
+  treatmentAttachments: TreatmentLogAttachment[];
+  treatmentFees: TreatmentFee[];
+  invoices: Invoice[];
+  invoiceItems: InvoiceItem[];
+  payments: Payment[];
+  paymentVerifications: PaymentVerification[];
+  refunds: Refund[];
+  feeWaivers: FeeWaiver[];
+  feeAdjustments: FeeAdjustment[];
+  auditLogs: PaymentAuditLog[];
+
+  // Multi-Doctor & Clinic Operations State
+  branches: ClinicBranch[];
+  doctors: DoctorProfile[];
+  doctorLeaves: DoctorLeaveRequest[];
+  clinicHolidays: ClinicHoliday[];
+  doctorAttendance: DoctorAttendanceRecord[];
+  commissionRules: DoctorCommissionRule[];
+  commissionLedger: DoctorCommissionLedger[];
+  patientAssignments: PatientDoctorAssignment[];
+  doctorReferrals: DoctorReferral[];
+  treatmentCollaborators: TreatmentCollaborator[];
+  rooms: ClinicRoom[];
+  dentalChairs: DentalChair[];
+  equipment: ClinicEquipment[];
+  technicians: TechnicianProfile[];
+  maintenanceTickets: MaintenanceTicket[];
+  maintenanceExpenses: MaintenanceExpense[];
+  pharmacyItems: PharmacyItem[];
+  notifications: ClinicNotification[];
+  notificationSettings: NotificationSettings | null;
+  loginActivity: LoginActivityRecord[];
+  systemAuditLogs: SystemAuditLog[];
+  backupRecords: BackupRecord[];
   
   // Translation Helper
   t: (key: string) => string;
@@ -72,6 +168,80 @@ interface AppContextType {
   deleteTransaction: (id: string) => Promise<void>;
   
   updateClinicSettings: (updates: Partial<ClinicSettings>) => Promise<void>;
+
+  // Clinical Logs & Cleared Fees Transactional Actions
+  createClinicalLog: (input: CreateClinicalLogInput) => Promise<{ logId: string; feeId?: string; invoiceId?: string }>;
+  updateClinicalLog: (logId: string, updates: Partial<ClinicalTreatmentLog>, amendmentReason?: string) => Promise<void>;
+  addTreatmentAttachment: (input: Omit<TreatmentLogAttachment, 'id' | 'uploadedBy' | 'uploadedByName' | 'createdAt'>) => Promise<string>;
+  createFeeForTreatmentLog: (input: {
+    treatmentLogId: string;
+    totalFee: number;
+    discount?: number;
+    discountReason?: string;
+    dueDate?: string;
+    createInvoice?: boolean;
+    paymentNotes?: string;
+  }) => Promise<{ feeId: string; invoiceId?: string }>;
+  generateInvoiceForFees: (params: { patientId: string; feeIds: string[]; dueDate?: string; notes?: string }) => Promise<string>;
+  recordTreatmentPayment: (input: {
+    treatmentFeeId: string;
+    amount: number;
+    paymentMethod: PaymentMethod;
+    transactionReference: string;
+    paymentDate?: string;
+    paymentNotes?: string;
+    isAdvance?: boolean;
+  }) => Promise<{ paymentId: string; receiptNumber: string }>;
+  verifyOrRejectPayment: (params: { paymentId: string; decision: 'Verified' | 'Rejected'; verificationNotes?: string }) => Promise<{ cleared: boolean }>;
+  applyFeeDiscountOrAdjustment: (params: {
+    treatmentFeeId: string;
+    newDiscount?: number;
+    newTotalFee?: number;
+    newDueDate?: string;
+    reason: string;
+  }) => Promise<void>;
+  approveFeeWaiver: (params: { treatmentFeeId: string; waivedAmount: number; reason: string }) => Promise<void>;
+  approvePaymentRefund: (params: {
+    treatmentFeeId: string;
+    paymentId?: string;
+    refundAmount: number;
+    refundMethod: PaymentMethod;
+    reason: string;
+    restoreBalance: boolean;
+  }) => Promise<string>;
+
+  // Multi-Doctor & Clinic Operations Actions
+  saveBranch: (input: Omit<ClinicBranch, 'id' | 'createdAt'> & { id?: string }) => Promise<string>;
+  registerDoctorAccount: (input: Parameters<typeof ops.registerDoctorAccountTx>[1]) => Promise<{ doctorId: string; userId: string; doctorCode: string }>;
+  updateDoctorProfile: (doctorId: string, updates: Partial<DoctorProfile>) => Promise<void>;
+  deleteDoctorProfile: (doctorId: string) => Promise<void>;
+  recordDoctorAttendance: (params: { doctor: DoctorProfile; branchId: string; mode: 'check_in' | 'check_out' | 'manual_status'; manualStatus?: AttendanceStatus; notes?: string }) => Promise<void>;
+  submitDoctorLeave: (input: Omit<DoctorLeaveRequest, 'id' | 'status' | 'createdAt'>) => Promise<string>;
+  reviewDoctorLeave: (leave: DoctorLeaveRequest, decision: 'Approved' | 'Rejected', reviewNotes: string) => Promise<{ affectedAppointments: Appointment[] }>;
+  addClinicHoliday: (input: { title: string; date: string; branchId?: string; notes?: string }) => Promise<string>;
+  deleteClinicHoliday: (id: string) => Promise<void>;
+  saveDoctorCommissionRule: (input: Parameters<typeof ops.saveDoctorCommissionRuleTx>[1]) => Promise<string>;
+  recordManualCommissionAdjustment: (params: Parameters<typeof ops.recordManualCommissionAdjustmentTx>[1]) => Promise<string>;
+  accrueMonthlySalary: (params: { doctor: DoctorProfile; rule: DoctorCommissionRule; periodMonth: string }) => Promise<string>;
+  markCommissionPayout: (ledgerIds: string[], payoutRef: string) => Promise<void>;
+  assignPatientDoctor: (input: Omit<PatientDoctorAssignment, 'id' | 'assignedById' | 'assignedByName' | 'assignedAt'>) => Promise<string>;
+  createDoctorReferral: (input: Omit<DoctorReferral, 'id' | 'referralCode' | 'createdAt'>) => Promise<string>;
+  updateReferralStatus: (referralId: string, status: DoctorReferral['status'], handoverNotes?: string) => Promise<void>;
+  addTreatmentCollaborator: (input: Omit<TreatmentCollaborator, 'id' | 'createdAt'>) => Promise<string>;
+  saveRoom: (input: Omit<ClinicRoom, 'id' | 'createdAt'> & { id?: string }) => Promise<string>;
+  saveDentalChair: (input: Omit<DentalChair, 'id' | 'createdAt'> & { id?: string }) => Promise<string>;
+  saveEquipment: (input: Omit<ClinicEquipment, 'id' | 'createdAt'> & { id?: string }) => Promise<string>;
+  saveTechnician: (input: Omit<TechnicianProfile, 'id' | 'createdAt'> & { id?: string }) => Promise<string>;
+  createMaintenanceTicket: (input: Parameters<typeof ops.createMaintenanceTicketTx>[1]) => Promise<string>;
+  updateMaintenanceTicket: (ticket: MaintenanceTicket, updates: Parameters<typeof ops.updateMaintenanceTicketTx>[2]) => Promise<void>;
+  savePharmacyItem: (input: Omit<PharmacyItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Promise<string>;
+  dispensePharmacyStock: (item: PharmacyItem, quantityDelta: number) => Promise<void>;
+  dispatchClinicNotification: (params: Omit<Parameters<typeof ops.dispatchClinicNotificationTx>[0], 'notificationSettings'>) => Promise<ClinicNotification>;
+  retryNotification: (notif: ClinicNotification) => Promise<ClinicNotification>;
+  markNotificationRead: (notifId: string) => Promise<void>;
+  updateNotificationSettings: (updates: Partial<NotificationSettings>) => Promise<void>;
+  createBackupSnapshot: (backupType?: BackupRecord['backupType']) => Promise<{ record: BackupRecord; jsonString: string }>;
+  restoreFromBackupJson: (rawJson: string, dryRunOnly: boolean) => Promise<{ valid: boolean; totalDocs: number; collectionCounts: Record<string, number> }>;
   
   loginUser: (email: string, password: string, portal?: 'admin' | 'staff') => Promise<UserProfile>;
   registerDoctor: (name: string, email: string, password: string, clinicName?: string) => Promise<UserProfile>;
@@ -100,6 +270,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [clinicSettings, setClinicSettings] = useState<ClinicSettings | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [staffLoaded, setStaffLoaded] = useState<boolean>(false);
+
+  const [activeBranchId, setActiveBranchId] = useState<string>(() => {
+    return localStorage.getItem('dental_branch') || '';
+  });
+
+  const [clinicalLogs, setClinicalLogs] = useState<ClinicalTreatmentLog[]>([]);
+  const [treatmentAttachments, setTreatmentAttachments] = useState<TreatmentLogAttachment[]>([]);
+  const [treatmentFees, setTreatmentFees] = useState<TreatmentFee[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [paymentVerifications, setPaymentVerifications] = useState<PaymentVerification[]>([]);
+  const [refunds, setRefunds] = useState<Refund[]>([]);
+  const [feeWaivers, setFeeWaivers] = useState<FeeWaiver[]>([]);
+  const [feeAdjustments, setFeeAdjustments] = useState<FeeAdjustment[]>([]);
+  const [auditLogs, setAuditLogs] = useState<PaymentAuditLog[]>([]);
+
+  // Multi-Doctor & Clinic Operations State
+  const [branches, setBranches] = useState<ClinicBranch[]>([]);
+  const [doctors, setDoctors] = useState<DoctorProfile[]>([]);
+  const [doctorLeaves, setDoctorLeaves] = useState<DoctorLeaveRequest[]>([]);
+  const [clinicHolidays, setClinicHolidays] = useState<ClinicHoliday[]>([]);
+  const [doctorAttendance, setDoctorAttendance] = useState<DoctorAttendanceRecord[]>([]);
+  const [commissionRules, setCommissionRules] = useState<DoctorCommissionRule[]>([]);
+  const [commissionLedger, setCommissionLedger] = useState<DoctorCommissionLedger[]>([]);
+  const [patientAssignments, setPatientAssignments] = useState<PatientDoctorAssignment[]>([]);
+  const [doctorReferrals, setDoctorReferrals] = useState<DoctorReferral[]>([]);
+  const [treatmentCollaborators, setTreatmentCollaborators] = useState<TreatmentCollaborator[]>([]);
+  const [rooms, setRooms] = useState<ClinicRoom[]>([]);
+  const [dentalChairs, setDentalChairs] = useState<DentalChair[]>([]);
+  const [equipment, setEquipment] = useState<ClinicEquipment[]>([]);
+  const [technicians, setTechnicians] = useState<TechnicianProfile[]>([]);
+  const [maintenanceTickets, setMaintenanceTickets] = useState<MaintenanceTicket[]>([]);
+  const [maintenanceExpenses, setMaintenanceExpenses] = useState<MaintenanceExpense[]>([]);
+  const [pharmacyItems, setPharmacyItems] = useState<PharmacyItem[]>([]);
+  const [notifications, setNotifications] = useState<ClinicNotification[]>([]);
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
+  const [loginActivity, setLoginActivity] = useState<LoginActivityRecord[]>([]);
+  const [systemAuditLogs, setSystemAuditLogs] = useState<SystemAuditLog[]>([]);
+  const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
+
+  const handleSetActiveBranchId = (branchId: string) => {
+    setActiveBranchId(branchId);
+    localStorage.setItem('dental_branch', branchId);
+  };
 
   const hasSuperAdmin = staffUsers.some(u => u.role === 'admin');
 
@@ -179,6 +394,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           email: data.email,
           role: data.role,
           designation: data.designation || '',
+          branchId: data.branchId || '',
+          allowedBranchIds: Array.isArray(data.allowedBranchIds) ? data.allowedBranchIds : [],
+          linkedDoctorId: data.linkedDoctorId || '',
+          linkedPatientId: data.linkedPatientId || '',
           isActive: data.isActive !== false,
           mustChangePassword: Boolean(data.mustChangePassword),
           createdBy: data.createdBy || '',
@@ -259,6 +478,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             "Office Expense / অফিস খরচ",
             "Others / অন্যান্য"
           ],
+          treatmentStatuses: [
+            "Completed",
+            "In Progress",
+            "Planned"
+          ],
+          paymentMethods: [
+            "Cash",
+            "bKash",
+            "Nagad",
+            "Card",
+            "Bank Transfer"
+          ],
+          quickTreatmentPresets: [
+            { id: 'scaling', en: 'Scaling & Polishing', bn: 'স্কেলিং ও পলিশিং', defaultCost: 1500 },
+            { id: 'filling', en: 'Composite Filling', bn: 'কম্পোজিট ফিলিং', defaultCost: 2000 },
+            { id: 'rct', en: 'Root Canal Treatment (RCT)', bn: 'রুট ক্যানেল (RCT)', defaultCost: 6500 },
+            { id: 'extraction', en: 'Tooth Extraction', bn: 'দাঁত তোলা (Extraction)', defaultCost: 1500 },
+            { id: 'surgical_ext', en: 'Surgical Extraction', bn: 'সার্জিক্যাল দাঁত তোলা', defaultCost: 4500 },
+            { id: 'crown', en: 'Crown / Cap', bn: 'ক্রাউন / ক্যাপ', defaultCost: 6000 },
+            { id: 'bridge', en: 'Dental Bridge', bn: 'ডেন্টাল ব্রিজ', defaultCost: 12000 },
+            { id: 'denture', en: 'Complete / Partial Denture', bn: 'বাঁধানো দাঁত (Denture)', defaultCost: 10000 },
+            { id: 'ortho', en: 'Orthodontic Adjustment', bn: 'ব্রেস / অর্থোডন্টিক ফলো-আপ', defaultCost: 3000 },
+            { id: 'xray', en: 'Dental X-Ray', bn: 'ডেন্টাল এক্স-রে', defaultCost: 500 },
+            { id: 'consult', en: 'Consultation & Checkup', bn: 'পরামর্শ ও চেকআপ', defaultCost: 500 }
+          ],
           defaultVisitFee: 500,
           softwareName: "ডেন্টাল ম্যানেজার PRO",
           softwareSubtitle: "Dental Care Hub",
@@ -286,6 +530,189 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }, (err) => console.error("Settings snapshot error", err));
 
+    const clinicalLogsQuery = query(collection(db, 'clinical_treatment_logs'), orderBy('createdAt', 'desc'), limit(250));
+    const attachmentsQuery = query(collection(db, 'treatment_log_attachments'), orderBy('createdAt', 'desc'), limit(250));
+    const treatmentFeesQuery = query(collection(db, 'treatment_fees'), orderBy('createdAt', 'desc'), limit(250));
+    const invoicesQuery = query(collection(db, 'invoices'), orderBy('createdAt', 'desc'), limit(250));
+    const invoiceItemsQuery = query(collection(db, 'invoice_items'), orderBy('createdAt', 'desc'), limit(350));
+    const paymentsQuery = query(collection(db, 'payments'), orderBy('createdAt', 'desc'), limit(300));
+    const verificationsQuery = query(collection(db, 'payment_verifications'), orderBy('verifiedAt', 'desc'), limit(250));
+    const refundsQuery = query(collection(db, 'refunds'), orderBy('createdAt', 'desc'), limit(200));
+    const waiversQuery = query(collection(db, 'fee_waivers'), orderBy('approvedAt', 'desc'), limit(200));
+    const adjustmentsQuery = query(collection(db, 'fee_adjustments'), orderBy('createdAt', 'desc'), limit(200));
+    const auditLogsQuery = query(collection(db, 'payment_audit_logs'), orderBy('timestamp', 'desc'), limit(300));
+
+    const unsubClinicalLogs = onSnapshot(clinicalLogsQuery, (snap) => {
+      setClinicalLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicalTreatmentLog)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'clinical_treatment_logs'));
+
+    const unsubAttachments = onSnapshot(attachmentsQuery, (snap) => {
+      setTreatmentAttachments(snap.docs.map(d => ({ id: d.id, ...d.data() } as TreatmentLogAttachment)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'treatment_log_attachments'));
+
+    const unsubTreatmentFees = onSnapshot(treatmentFeesQuery, (snap) => {
+      setTreatmentFees(snap.docs.map(d => ({ id: d.id, ...d.data() } as TreatmentFee)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'treatment_fees'));
+
+    const unsubInvoices = onSnapshot(invoicesQuery, (snap) => {
+      setInvoices(snap.docs.map(d => ({ id: d.id, ...d.data() } as Invoice)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'invoices'));
+
+    const unsubInvoiceItems = onSnapshot(invoiceItemsQuery, (snap) => {
+      setInvoiceItems(snap.docs.map(d => ({ id: d.id, ...d.data() } as InvoiceItem)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'invoice_items'));
+
+    const unsubPayments = onSnapshot(paymentsQuery, (snap) => {
+      setPayments(snap.docs.map(d => ({ id: d.id, ...d.data() } as Payment)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'payments'));
+
+    const unsubVerifications = onSnapshot(verificationsQuery, (snap) => {
+      setPaymentVerifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as PaymentVerification)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'payment_verifications'));
+
+    const unsubRefunds = onSnapshot(refundsQuery, (snap) => {
+      setRefunds(snap.docs.map(d => ({ id: d.id, ...d.data() } as Refund)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'refunds'));
+
+    const unsubWaivers = onSnapshot(waiversQuery, (snap) => {
+      setFeeWaivers(snap.docs.map(d => ({ id: d.id, ...d.data() } as FeeWaiver)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'fee_waivers'));
+
+    const unsubAdjustments = onSnapshot(adjustmentsQuery, (snap) => {
+      setFeeAdjustments(snap.docs.map(d => ({ id: d.id, ...d.data() } as FeeAdjustment)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'fee_adjustments'));
+
+    const unsubAuditLogs = onSnapshot(auditLogsQuery, (snap) => {
+      setAuditLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as PaymentAuditLog)));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'payment_audit_logs'));
+
+    // Multi-Doctor & Clinic Operations Listeners
+    const unsubBranches = onSnapshot(query(collection(db, 'branches')), async (snap) => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicBranch));
+      if (list.length === 0) {
+        const defaultBranch: Omit<ClinicBranch, 'id'> = {
+          branchCode: 'BR-MAIN',
+          name: 'Main Dental Branch',
+          address: 'Main Chamber Address',
+          phone: '+8801700000000',
+          isMain: true,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          await setDoc(doc(db, 'branches', 'branch_main'), defaultBranch);
+        } catch (e) {
+          console.warn('Could not auto-seed main branch:', e);
+        }
+      }
+      setBranches(list);
+    }, (err) => console.error('Branches snapshot error', err));
+
+    const unsubDoctors = onSnapshot(query(collection(db, 'doctors'), orderBy('createdAt', 'desc')), (snap) => {
+      setDoctors(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorProfile)));
+    }, (err) => console.error('Doctors snapshot error', err));
+
+    const unsubDoctorLeaves = onSnapshot(query(collection(db, 'doctor_leave'), orderBy('createdAt', 'desc'), limit(200)), (snap) => {
+      setDoctorLeaves(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorLeaveRequest)));
+    }, (err) => console.error('Doctor leave snapshot error', err));
+
+    const unsubHolidays = onSnapshot(query(collection(db, 'clinic_holidays'), orderBy('date', 'asc')), (snap) => {
+      setClinicHolidays(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicHoliday)));
+    }, (err) => console.error('Holidays snapshot error', err));
+
+    const unsubAttendance = onSnapshot(query(collection(db, 'doctor_attendance'), orderBy('date', 'desc'), limit(300)), (snap) => {
+      setDoctorAttendance(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorAttendanceRecord)));
+    }, (err) => console.error('Attendance snapshot error', err));
+
+    const unsubCommRules = onSnapshot(query(collection(db, 'doctor_commission_rules'), orderBy('createdAt', 'desc')), (snap) => {
+      setCommissionRules(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorCommissionRule)));
+    }, (err) => console.error('Commission rules snapshot error', err));
+
+    const unsubCommLedger = onSnapshot(query(collection(db, 'doctor_commission_ledger'), orderBy('createdAt', 'desc'), limit(400)), (snap) => {
+      setCommissionLedger(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorCommissionLedger)));
+    }, (err) => console.error('Commission ledger snapshot error', err));
+
+    const unsubAssignments = onSnapshot(query(collection(db, 'patient_doctor_assignments'), orderBy('assignedAt', 'desc'), limit(300)), (snap) => {
+      setPatientAssignments(snap.docs.map(d => ({ id: d.id, ...d.data() } as PatientDoctorAssignment)));
+    }, (err) => console.error('Assignments snapshot error', err));
+
+    const unsubReferrals = onSnapshot(query(collection(db, 'doctor_referrals'), orderBy('createdAt', 'desc'), limit(250)), (snap) => {
+      setDoctorReferrals(snap.docs.map(d => ({ id: d.id, ...d.data() } as DoctorReferral)));
+    }, (err) => console.error('Referrals snapshot error', err));
+
+    const unsubCollaborators = onSnapshot(query(collection(db, 'treatment_collaborators'), orderBy('createdAt', 'desc'), limit(250)), (snap) => {
+      setTreatmentCollaborators(snap.docs.map(d => ({ id: d.id, ...d.data() } as TreatmentCollaborator)));
+    }, (err) => console.error('Collaborators snapshot error', err));
+
+    const unsubRooms = onSnapshot(query(collection(db, 'rooms')), (snap) => {
+      setRooms(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicRoom)));
+    }, (err) => console.error('Rooms snapshot error', err));
+
+    const unsubChairs = onSnapshot(query(collection(db, 'dental_chairs')), (snap) => {
+      setDentalChairs(snap.docs.map(d => ({ id: d.id, ...d.data() } as DentalChair)));
+    }, (err) => console.error('Chairs snapshot error', err));
+
+    const unsubEquipment = onSnapshot(query(collection(db, 'equipment'), orderBy('createdAt', 'desc')), (snap) => {
+      setEquipment(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicEquipment)));
+    }, (err) => console.error('Equipment snapshot error', err));
+
+    const unsubTechnicians = onSnapshot(query(collection(db, 'technicians')), (snap) => {
+      setTechnicians(snap.docs.map(d => ({ id: d.id, ...d.data() } as TechnicianProfile)));
+    }, (err) => console.error('Technicians snapshot error', err));
+
+    const unsubMaintTickets = onSnapshot(query(collection(db, 'maintenance_tickets'), orderBy('createdAt', 'desc'), limit(250)), (snap) => {
+      setMaintenanceTickets(snap.docs.map(d => ({ id: d.id, ...d.data() } as MaintenanceTicket)));
+    }, (err) => console.error('Maintenance tickets snapshot error', err));
+
+    const unsubMaintExp = onSnapshot(query(collection(db, 'maintenance_expenses'), orderBy('createdAt', 'desc'), limit(200)), (snap) => {
+      setMaintenanceExpenses(snap.docs.map(d => ({ id: d.id, ...d.data() } as MaintenanceExpense)));
+    }, (err) => console.error('Maintenance expenses snapshot error', err));
+
+    const unsubPharmacy = onSnapshot(query(collection(db, 'pharmacy_inventory'), orderBy('medicineName', 'asc')), (snap) => {
+      setPharmacyItems(snap.docs.map(d => ({ id: d.id, ...d.data() } as PharmacyItem)));
+    }, (err) => console.error('Pharmacy snapshot error', err));
+
+    const unsubNotifications = onSnapshot(query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(200)), (snap) => {
+      setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClinicNotification)));
+    }, (err) => console.error('Notifications snapshot error', err));
+
+    const unsubNotifSettings = onSnapshot(doc(db, 'notification_settings', 'global'), async (docSnap) => {
+      if (docSnap.exists()) {
+        setNotificationSettings({ id: docSnap.id, ...docSnap.data() } as NotificationSettings);
+      } else {
+        const def: NotificationSettings = {
+          enableInApp: true,
+          enableEmail: false,
+          enableSms: false,
+          enableWhatsApp: false,
+          emailWebhookUrl: '',
+          smsWebhookUrl: '',
+          whatsappWebhookUrl: '',
+          backupSchedule: 'Manual',
+          backupRetentionCount: 10,
+          updatedAt: new Date().toISOString(),
+        };
+        try {
+          await setDoc(doc(db, 'notification_settings', 'global'), def);
+          setNotificationSettings(def);
+        } catch (e) {
+          console.warn('Could not seed notification_settings:', e);
+        }
+      }
+    }, (err) => console.error('Notification settings snapshot error', err));
+
+    const unsubLoginActivity = onSnapshot(query(collection(db, 'login_activity'), orderBy('timestamp', 'desc'), limit(200)), (snap) => {
+      setLoginActivity(snap.docs.map(d => ({ id: d.id, ...d.data() } as LoginActivityRecord)));
+    }, (err) => console.error('Login activity snapshot error', err));
+
+    const unsubSysAudit = onSnapshot(query(collection(db, 'system_audit_logs'), orderBy('timestamp', 'desc'), limit(300)), (snap) => {
+      setSystemAuditLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as SystemAuditLog)));
+    }, (err) => console.error('System audit snapshot error', err));
+
+    const unsubBackups = onSnapshot(query(collection(db, 'backup_records'), orderBy('createdAt', 'desc'), limit(100)), (snap) => {
+      setBackupRecords(snap.docs.map(d => ({ id: d.id, ...d.data() } as BackupRecord)));
+    }, (err) => console.error('Backup records snapshot error', err));
+
     return () => {
       unsubPatients();
       unsubAppointments();
@@ -294,6 +721,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubStaff();
       unsubTransactions();
       unsubSettings();
+      unsubClinicalLogs();
+      unsubAttachments();
+      unsubTreatmentFees();
+      unsubInvoices();
+      unsubInvoiceItems();
+      unsubPayments();
+      unsubVerifications();
+      unsubRefunds();
+      unsubWaivers();
+      unsubAdjustments();
+      unsubAuditLogs();
+      unsubBranches();
+      unsubDoctors();
+      unsubDoctorLeaves();
+      unsubHolidays();
+      unsubAttendance();
+      unsubCommRules();
+      unsubCommLedger();
+      unsubAssignments();
+      unsubReferrals();
+      unsubCollaborators();
+      unsubRooms();
+      unsubChairs();
+      unsubEquipment();
+      unsubTechnicians();
+      unsubMaintTickets();
+      unsubMaintExp();
+      unsubPharmacy();
+      unsubNotifications();
+      unsubNotifSettings();
+      unsubLoginActivity();
+      unsubSysAudit();
+      unsubBackups();
     };
   }, []);
 
@@ -313,6 +773,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       matched.email !== currentUser.email ||
       matched.role !== currentUser.role ||
       (matched.designation || '') !== (currentUser.designation || '') ||
+      (matched.branchId || '') !== (currentUser.branchId || '') ||
+      (matched.linkedDoctorId || '') !== (currentUser.linkedDoctorId || '') ||
+      (matched.linkedPatientId || '') !== (currentUser.linkedPatientId || '') ||
       Boolean(matched.mustChangePassword) !== Boolean(currentUser.mustChangePassword) ||
       permsChanged
     ) {
@@ -323,7 +786,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addPatient = async (patient: Omit<Patient, 'id' | 'registeredAt'>) => {
     const docRef = await addDoc(collection(db, 'patients'), {
       ...patient,
-      registeredAt: new Date().toISOString().split('T')[0],
+      patientCode: patient.patientCode || generateDocCode('PAT'),
+      branchId: patient.branchId || activeBranchId || currentUser?.branchId || 'branch_main',
+      registeredAt: getTodayLocalDate(),
       createdBy: currentUser?.uid || 'anonymous',
       createdByName: currentUser?.name || 'Doctor'
     });
@@ -358,9 +823,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addTreatment = async (treatment: Omit<Treatment, 'id' | 'date'>) => {
     const docRef = await addDoc(collection(db, 'treatments'), {
       ...treatment,
-      date: new Date().toISOString().split('T')[0],
-      performedBy: currentUser?.uid || 'anonymous',
-      performedByName: currentUser?.name || 'Doctor'
+      branchId: treatment.branchId || (activeBranchId !== 'all' ? activeBranchId : currentUser?.branchId) || 'branch_main',
+      doctorId: treatment.doctorId || currentUser?.linkedDoctorId || '',
+      date: getTodayLocalDate(),
+      performedBy: treatment.performedBy || currentUser?.uid || 'anonymous',
+      performedByName: treatment.performedByName || currentUser?.name || 'Doctor'
     });
     return docRef.id;
   };
@@ -378,8 +845,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addPrescription = async (prescription: Omit<Prescription, 'id' | 'date'>) => {
     const docRef = await addDoc(collection(db, 'prescriptions'), {
       ...prescription,
-      date: new Date().toISOString().split('T')[0],
-      doctorName: currentUser?.name || 'Doctor'
+      branchId: prescription.branchId || (activeBranchId !== 'all' ? activeBranchId : currentUser?.branchId) || 'branch_main',
+      doctorId: prescription.doctorId || currentUser?.linkedDoctorId || currentUser?.uid || '',
+      date: getTodayLocalDate(),
+      doctorName: prescription.doctorName || currentUser?.name || 'Doctor'
     });
     return docRef.id;
   };
@@ -415,6 +884,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       passwordHash,
       role: user.role,
       designation: user.designation?.trim() || '',
+      branchId: user.branchId || 'branch_main',
+      allowedBranchIds: user.allowedBranchIds || [],
+      linkedDoctorId: user.linkedDoctorId || '',
+      linkedPatientId: user.linkedPatientId || '',
       isActive: user.isActive !== false,
       mustChangePassword: Boolean(user.mustChangePassword),
       createdBy: currentUser?.name || currentUser?.uid || 'Super Admin',
@@ -452,6 +925,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await deleteDoc(doc(db, 'users', id));
   };
 
+  const recordLoginActivity = async (entry: Omit<LoginActivityRecord, 'id' | 'timestamp'>) => {
+    try {
+      const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      await setDoc(doc(db, 'login_activity', id), {
+        ...entry,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (e) {
+      console.warn('Could not log login activity:', e);
+    }
+  };
+
   // Authenticate Super Admin or Super Admin-created Users against Firestore users collection
   const loginUser = async (email: string, password: string, portal: 'admin' | 'staff' = 'staff'): Promise<UserProfile> => {
     const lowerEmail = email.toLowerCase().trim();
@@ -459,6 +944,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const snapshot = await getDocs(userQuery);
 
     if (snapshot.empty) {
+      await recordLoginActivity({
+        userId: 'unknown',
+        userName: lowerEmail,
+        userEmail: lowerEmail,
+        role: 'unknown',
+        portal,
+        status: 'Failed',
+        reason: 'Email not found',
+      });
       throw new Error(
         language === 'bn'
           ? 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়!'
@@ -477,6 +971,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (!matchedDoc) {
+      await recordLoginActivity({
+        userId: snapshot.docs[0].id,
+        userName: snapshot.docs[0].data()?.name || lowerEmail,
+        userEmail: lowerEmail,
+        role: snapshot.docs[0].data()?.role || 'unknown',
+        portal,
+        status: 'Failed',
+        reason: 'Invalid password',
+      });
       throw new Error(
         language === 'bn'
           ? 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়!'
@@ -487,6 +990,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const foundUser = matchedDoc.data;
 
     if (foundUser.isActive === false) {
+      await recordLoginActivity({
+        userId: matchedDoc.id,
+        userName: foundUser.name || lowerEmail,
+        userEmail: lowerEmail,
+        role: foundUser.role || 'unknown',
+        portal,
+        status: 'Blocked',
+        reason: 'Account suspended',
+      });
       throw new Error(
         language === 'bn'
           ? 'আপনার অ্যাকাউন্টটি সুপার অ্যাডমিন দ্বারা স্থগিত (Suspended) করা হয়েছে। অনুগ্রহ করে সুপার অ্যাডমিনের সাথে যোগাযোগ করুন।'
@@ -495,6 +1007,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (portal === 'admin' && foundUser.role !== 'admin') {
+      await recordLoginActivity({
+        userId: matchedDoc.id,
+        userName: foundUser.name || lowerEmail,
+        userEmail: lowerEmail,
+        role: foundUser.role || 'unknown',
+        portal,
+        status: 'Blocked',
+        reason: 'Staff account attempted Admin portal',
+      });
       const err: any = new Error(
         language === 'bn'
           ? 'এই অ্যাকাউন্টটি সুপার অ্যাডমিন কর্তৃক তৈরি স্টাফ/ডক্টর অ্যাকাউন্ট। অনুগ্রহ করে "ইউজার / স্টাফ লগইন" পোর্টাল থেকে লগইন করুন।'
@@ -516,12 +1037,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Could not update login metadata:', e);
     }
 
+    await recordLoginActivity({
+      userId: matchedDoc.id,
+      userName: foundUser.name,
+      userEmail: foundUser.email,
+      role: foundUser.role,
+      portal,
+      status: 'Success',
+    });
+
     const profile: UserProfile = {
       uid: matchedDoc.id,
       name: foundUser.name,
       email: foundUser.email,
       role: foundUser.role,
       designation: foundUser.designation || '',
+      branchId: foundUser.branchId || '',
+      allowedBranchIds: Array.isArray(foundUser.allowedBranchIds) ? foundUser.allowedBranchIds : [],
+      linkedDoctorId: foundUser.linkedDoctorId || '',
+      linkedPatientId: foundUser.linkedPatientId || '',
       isActive: foundUser.isActive !== false,
       mustChangePassword: Boolean(foundUser.mustChangePassword),
       createdBy: foundUser.createdBy || '',
@@ -654,12 +1188,142 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
   };
 
+  // Clinical Logs & Cleared Fees Transactional Wrappers
+  const createClinicalLog = (input: CreateClinicalLogInput) =>
+    createClinicalTreatmentLogTx(currentUser, input);
+
+  const updateClinicalLog = (logId: string, updates: Partial<ClinicalTreatmentLog>, amendmentReason?: string) =>
+    updateClinicalTreatmentLogTx(currentUser, logId, updates, amendmentReason);
+
+  const addTreatmentAttachment = (input: Omit<TreatmentLogAttachment, 'id' | 'uploadedBy' | 'uploadedByName' | 'createdAt'>) =>
+    addTreatmentAttachmentTx(currentUser, input);
+
+  const createFeeForTreatmentLog = (input: {
+    treatmentLogId: string;
+    totalFee: number;
+    discount?: number;
+    discountReason?: string;
+    dueDate?: string;
+    createInvoice?: boolean;
+    paymentNotes?: string;
+  }) => createFeeForTreatmentLogTx(currentUser, input);
+
+  const generateInvoiceForFees = (params: { patientId: string; feeIds: string[]; dueDate?: string; notes?: string }) =>
+    generateInvoiceForFeesTx(currentUser, params);
+
+  const recordTreatmentPayment = (input: {
+    treatmentFeeId: string;
+    amount: number;
+    paymentMethod: PaymentMethod;
+    transactionReference: string;
+    paymentDate?: string;
+    paymentNotes?: string;
+    isAdvance?: boolean;
+  }) => recordTreatmentPaymentTx(currentUser, input);
+
+  const verifyOrRejectPayment = (params: { paymentId: string; decision: 'Verified' | 'Rejected'; verificationNotes?: string }) =>
+    verifyOrRejectPaymentTx(currentUser, params);
+
+  const applyFeeDiscountOrAdjustment = (params: {
+    treatmentFeeId: string;
+    newDiscount?: number;
+    newTotalFee?: number;
+    newDueDate?: string;
+    reason: string;
+  }) => applyFeeDiscountOrAdjustmentTx(currentUser, params);
+
+  const approveFeeWaiver = (params: { treatmentFeeId: string; waivedAmount: number; reason: string }) =>
+    approveFeeWaiverTx(currentUser, params);
+
+  const approvePaymentRefund = (params: {
+    treatmentFeeId: string;
+    paymentId?: string;
+    refundAmount: number;
+    refundMethod: PaymentMethod;
+    reason: string;
+    restoreBalance: boolean;
+  }) => approvePaymentRefundTx(currentUser, params);
+
+  // Multi-Doctor & Clinic Operations Action Wrappers
+  const saveBranch = (input: Omit<ClinicBranch, 'id' | 'createdAt'> & { id?: string }) =>
+    ops.saveBranchTx(currentUser, input);
+  const registerDoctorAccount = (input: Parameters<typeof ops.registerDoctorAccountTx>[1]) =>
+    ops.registerDoctorAccountTx(currentUser, input);
+  const updateDoctorProfile = (doctorId: string, updates: Partial<DoctorProfile>) =>
+    ops.updateDoctorProfileTx(currentUser, doctorId, updates);
+  const deleteDoctorProfile = (doctorId: string) =>
+    ops.deleteDoctorProfileTx(currentUser, doctorId);
+  const recordDoctorAttendance = (params: { doctor: DoctorProfile; branchId: string; mode: 'check_in' | 'check_out' | 'manual_status'; manualStatus?: AttendanceStatus; notes?: string }) =>
+    ops.recordDoctorAttendanceTx(currentUser, params);
+  const submitDoctorLeave = (input: Omit<DoctorLeaveRequest, 'id' | 'status' | 'createdAt'>) =>
+    ops.submitDoctorLeaveTx(currentUser, input, appointments);
+  const reviewDoctorLeave = (leave: DoctorLeaveRequest, decision: 'Approved' | 'Rejected', reviewNotes: string) =>
+    ops.reviewDoctorLeaveTx(currentUser, leave, decision, reviewNotes, appointments);
+  const addClinicHoliday = (input: { title: string; date: string; branchId?: string; notes?: string }) =>
+    ops.addClinicHolidayTx(currentUser, input);
+  const deleteClinicHoliday = async (id: string) => {
+    await deleteDoc(doc(db, 'clinic_holidays', id));
+  };
+  const saveDoctorCommissionRule = (input: Parameters<typeof ops.saveDoctorCommissionRuleTx>[1]) =>
+    ops.saveDoctorCommissionRuleTx(currentUser, input);
+  const recordManualCommissionAdjustment = (params: Parameters<typeof ops.recordManualCommissionAdjustmentTx>[1]) =>
+    ops.recordManualCommissionAdjustmentTx(currentUser, params);
+  const accrueMonthlySalary = (params: { doctor: DoctorProfile; rule: DoctorCommissionRule; periodMonth: string }) =>
+    ops.accrueMonthlySalaryTx(currentUser, params);
+  const markCommissionPayout = (ledgerIds: string[], payoutRef: string) =>
+    ops.markCommissionPayoutTx(currentUser, ledgerIds, payoutRef);
+  const assignPatientDoctor = (input: Omit<PatientDoctorAssignment, 'id' | 'assignedById' | 'assignedByName' | 'assignedAt'>) =>
+    ops.assignPatientDoctorTx(currentUser, input);
+  const createDoctorReferral = (input: Omit<DoctorReferral, 'id' | 'referralCode' | 'createdAt'>) =>
+    ops.createDoctorReferralTx(currentUser, input);
+  const updateReferralStatus = (referralId: string, status: DoctorReferral['status'], handoverNotes?: string) =>
+    ops.updateReferralStatusTx(currentUser, referralId, status, handoverNotes);
+  const addTreatmentCollaborator = (input: Omit<TreatmentCollaborator, 'id' | 'createdAt'>) =>
+    ops.addTreatmentCollaboratorTx(currentUser, input);
+  const saveRoom = (input: Omit<ClinicRoom, 'id' | 'createdAt'> & { id?: string }) =>
+    ops.saveRoomTx(currentUser, input);
+  const saveDentalChair = (input: Omit<DentalChair, 'id' | 'createdAt'> & { id?: string }) =>
+    ops.saveDentalChairTx(currentUser, input);
+  const saveEquipment = (input: Omit<ClinicEquipment, 'id' | 'createdAt'> & { id?: string }) =>
+    ops.saveEquipmentTx(currentUser, input);
+  const saveTechnician = (input: Omit<TechnicianProfile, 'id' | 'createdAt'> & { id?: string }) =>
+    ops.saveTechnicianTx(currentUser, input);
+  const createMaintenanceTicket = (input: Parameters<typeof ops.createMaintenanceTicketTx>[1]) =>
+    ops.createMaintenanceTicketTx(currentUser, input);
+  const updateMaintenanceTicket = (ticket: MaintenanceTicket, updates: Parameters<typeof ops.updateMaintenanceTicketTx>[2]) =>
+    ops.updateMaintenanceTicketTx(currentUser, ticket, updates);
+  const savePharmacyItem = (input: Omit<PharmacyItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) =>
+    ops.savePharmacyItemTx(currentUser, input);
+  const dispensePharmacyStock = (item: PharmacyItem, quantityDelta: number) =>
+    ops.dispensePharmacyStockTx(currentUser, item, quantityDelta);
+  const dispatchClinicNotification = (params: Omit<Parameters<typeof ops.dispatchClinicNotificationTx>[0], 'notificationSettings'>) =>
+    ops.dispatchClinicNotificationTx({ ...params, notificationSettings });
+  const retryNotification = (notif: ClinicNotification) =>
+    ops.retryNotificationTx(currentUser, notif, notificationSettings);
+  const markNotificationRead = async (notifId: string) => {
+    if (!currentUser) return;
+    const target = notifications.find((n) => n.id === notifId);
+    const prev = Array.isArray(target?.isReadBy) ? target.isReadBy : [];
+    if (prev.includes(currentUser.uid)) return;
+    await updateDoc(doc(db, 'notifications', notifId), {
+      isReadBy: [...prev, currentUser.uid],
+    });
+  };
+  const updateNotificationSettings = (updates: Partial<NotificationSettings>) =>
+    ops.updateNotificationSettingsTx(currentUser, updates);
+  const createBackupSnapshot = (backupType?: BackupRecord['backupType']) =>
+    ops.generateClinicBackupSnapshot(currentUser, backupType);
+  const restoreFromBackupJson = (rawJson: string, dryRunOnly: boolean) =>
+    ops.verifyAndRestoreClinicBackup(currentUser, rawJson, dryRunOnly);
+
   return (
     <AppContext.Provider value={{
       language,
       setLanguage,
       currentUser,
       setCurrentUser,
+      activeBranchId,
+      setActiveBranchId: handleSetActiveBranchId,
       patients,
       appointments,
       treatments,
@@ -669,6 +1333,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clinicSettings,
       loading,
       hasSuperAdmin,
+      clinicalLogs,
+      treatmentAttachments,
+      treatmentFees,
+      invoices,
+      invoiceItems,
+      payments,
+      paymentVerifications,
+      refunds,
+      feeWaivers,
+      feeAdjustments,
+      auditLogs,
+      branches,
+      doctors,
+      doctorLeaves,
+      clinicHolidays,
+      doctorAttendance,
+      commissionRules,
+      commissionLedger,
+      patientAssignments,
+      doctorReferrals,
+      treatmentCollaborators,
+      rooms,
+      dentalChairs,
+      equipment,
+      technicians,
+      maintenanceTickets,
+      maintenanceExpenses,
+      pharmacyItems,
+      notifications,
+      notificationSettings,
+      loginActivity,
+      systemAuditLogs,
+      backupRecords,
       t,
       addPatient,
       updatePatient,
@@ -688,6 +1385,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addTransaction,
       deleteTransaction,
       updateClinicSettings,
+      createClinicalLog,
+      updateClinicalLog,
+      addTreatmentAttachment,
+      createFeeForTreatmentLog,
+      generateInvoiceForFees,
+      recordTreatmentPayment,
+      verifyOrRejectPayment,
+      applyFeeDiscountOrAdjustment,
+      approveFeeWaiver,
+      approvePaymentRefund,
+      saveBranch,
+      registerDoctorAccount,
+      updateDoctorProfile,
+      deleteDoctorProfile,
+      recordDoctorAttendance,
+      submitDoctorLeave,
+      reviewDoctorLeave,
+      addClinicHoliday,
+      deleteClinicHoliday,
+      saveDoctorCommissionRule,
+      recordManualCommissionAdjustment,
+      accrueMonthlySalary,
+      markCommissionPayout,
+      assignPatientDoctor,
+      createDoctorReferral,
+      updateReferralStatus,
+      addTreatmentCollaborator,
+      saveRoom,
+      saveDentalChair,
+      saveEquipment,
+      saveTechnician,
+      createMaintenanceTicket,
+      updateMaintenanceTicket,
+      savePharmacyItem,
+      dispensePharmacyStock,
+      dispatchClinicNotification,
+      retryNotification,
+      markNotificationRead,
+      updateNotificationSettings,
+      createBackupSnapshot,
+      restoreFromBackupJson,
       loginUser,
       registerDoctor,
       changeOwnPassword,

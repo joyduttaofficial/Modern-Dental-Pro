@@ -1,39 +1,434 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Users Collection (profiles & credentials)
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidNonNegativeMoney(val) {
+      return (val is int || val is float) && val >= 0 && val <= 100000000;
+    }
+
+    function isValidPositiveMoney(val) {
+      return (val is int || val is float) && val > 0 && val <= 100000000;
+    }
+
+    function isValidClinicalLog(data) {
+      return data.keys().hasAll([
+          'logNumber', 'patientId', 'patientName', 'treatmentDate',
+          'dentistId', 'dentistName', 'treatmentCategory', 'treatmentName',
+          'treatmentStatus', 'createdBy', 'createdAt'
+        ])
+        && data.logNumber is string && data.logNumber.size() > 0 && data.logNumber.size() <= 64
+        && data.patientId is string && data.patientId.size() > 0 && data.patientId.size() <= 128
+        && data.patientName is string && data.patientName.size() > 0 && data.patientName.size() <= 200
+        && data.treatmentDate is string && data.treatmentDate.size() <= 20
+        && data.dentistId is string && data.dentistId.size() > 0 && data.dentistId.size() <= 128
+        && data.dentistName is string && data.dentistName.size() > 0 && data.dentistName.size() <= 200
+        && data.treatmentCategory is string && data.treatmentCategory.size() <= 120
+        && data.treatmentName is string && data.treatmentName.size() > 0 && data.treatmentName.size() <= 240
+        && data.treatmentStatus in ['Planned', 'Pending', 'In Progress', 'Completed', 'On Hold', 'Cancelled'];
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll(['treatmentLogId', 'patientId', 'title', 'attachmentType', 'url', 'uploadedBy', 'createdAt'])
+        && data.treatmentLogId is string && data.treatmentLogId.size() <= 128
+        && data.patientId is string && data.patientId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.attachmentType in ['before_image', 'after_image', 'xray', 'lab_report', 'consent_form', 'other']
+        && data.url is string && data.url.size() > 0 && data.url.size() <= 600000;
+    }
+
+    function isValidTreatmentFee(data) {
+      return data.keys().hasAll([
+          'feeNumber', 'patientId', 'patientName', 'treatmentLogId', 'treatmentName',
+          'dentistId', 'dentistName', 'totalFee', 'discount', 'finalPayable',
+          'verifiedPaidAmount', 'outstandingBalance', 'paymentStatus', 'createdAt'
+        ])
+        && data.feeNumber is string && data.feeNumber.size() > 0 && data.feeNumber.size() <= 64
+        && data.patientId is string && data.patientId.size() <= 128
+        && data.treatmentLogId is string && data.treatmentLogId.size() <= 128
+        && isValidNonNegativeMoney(data.totalFee)
+        && isValidNonNegativeMoney(data.discount)
+        && isValidNonNegativeMoney(data.finalPayable)
+        && isValidNonNegativeMoney(data.verifiedPaidAmount)
+        && isValidNonNegativeMoney(data.outstandingBalance)
+        && data.paymentStatus in ['UNPAID', 'PARTIALLY PAID', 'PAID / CLEARED', 'OVERDUE', 'WAIVED', 'REFUNDED', 'PENDING VERIFICATION'];
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'invoiceNumber', 'patientId', 'patientName', 'issueDate',
+          'subtotal', 'discountTotal', 'finalPayable', 'verifiedPaid',
+          'outstandingBalance', 'paymentStatus', 'createdBy', 'createdAt'
+        ])
+        && data.invoiceNumber is string && data.invoiceNumber.size() > 0 && data.invoiceNumber.size() <= 64
+        && data.patientId is string && data.patientId.size() <= 128
+        && isValidNonNegativeMoney(data.subtotal)
+        && isValidNonNegativeMoney(data.discountTotal)
+        && isValidNonNegativeMoney(data.finalPayable)
+        && isValidNonNegativeMoney(data.verifiedPaid)
+        && isValidNonNegativeMoney(data.outstandingBalance)
+        && data.paymentStatus in ['UNPAID', 'PARTIALLY PAID', 'PAID / CLEARED', 'OVERDUE', 'WAIVED', 'REFUNDED', 'PENDING VERIFICATION'];
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'receiptNumber', 'patientId', 'patientName', 'treatmentFeeId',
+          'amount', 'paymentMethod', 'transactionReference', 'paymentDate',
+          'verificationStatus', 'recordedById', 'createdAt'
+        ])
+        && data.receiptNumber is string && data.receiptNumber.size() > 0 && data.receiptNumber.size() <= 64
+        && data.patientId is string && data.patientId.size() <= 128
+        && data.treatmentFeeId is string && data.treatmentFeeId.size() <= 128
+        && isValidPositiveMoney(data.amount)
+        && data.paymentMethod in ['Cash', 'bKash', 'Nagad', 'Card', 'Bank Transfer', 'Other']
+        && data.transactionReference is string && data.transactionReference.size() > 0 && data.transactionReference.size() <= 120
+        && data.verificationStatus in ['Pending Verification', 'Verified', 'Rejected'];
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actionType', 'entityType', 'entityId', 'actorId', 'actorName', 'actorRole', 'details', 'timestamp'])
+        && data.actionType is string && data.actionType.size() > 0 && data.actionType.size() <= 80
+        && data.entityType is string && data.entityType.size() > 0 && data.entityType.size() <= 80
+        && data.entityId is string && data.entityId.size() > 0 && data.entityId.size() <= 128
+        && data.actorId is string && data.actorId.size() <= 128
+        && data.actorName is string && data.actorName.size() <= 200
+        && data.details is string && data.details.size() <= 2000;
+    }
+
+    // Existing Collections (preserved for seamless backwards compatibility with custom staff accounts)
     match /users/{userId} {
       allow read, write: if true;
     }
 
-    // Patients Collection
     match /patients/{patientId} {
       allow read, write: if true;
     }
 
-    // Appointments Collection
     match /appointments/{appointmentId} {
       allow read, write: if true;
     }
 
-    // Treatments Collection
     match /treatments/{treatmentId} {
       allow read, write: if true;
     }
 
-    // Prescriptions Collection
     match /prescriptions/{prescriptionId} {
       allow read, write: if true;
     }
 
-    // Settings Collection
     match /settings/{settingId} {
       allow read, write: if true;
     }
 
-    // Transactions Collection
     match /transactions/{transactionId} {
       allow read, write: if true;
+    }
+
+    match /test/connection {
+      allow read: if true;
+    }
+
+    // Clinical Treatment Logs & Attachments (No silent delete of finalized clinical logs)
+    match /clinical_treatment_logs/{logId} {
+      allow read: if true;
+      allow create: if isValidId(logId) && isValidClinicalLog(incoming());
+      allow update: if isValidId(logId)
+        && isValidClinicalLog(incoming())
+        && incoming().patientId == resource.data.patientId
+        && incoming().logNumber == resource.data.logNumber
+        && incoming().createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /treatment_log_attachments/{attachmentId} {
+      allow read: if true;
+      allow create: if isValidId(attachmentId) && isValidAttachment(incoming());
+      allow update: if false;
+      allow delete: if isValidId(attachmentId);
+    }
+
+    // Treatment Fees & Invoices (Immutable financial delete guard)
+    match /treatment_fees/{feeId} {
+      allow read: if true;
+      allow create: if isValidId(feeId) && isValidTreatmentFee(incoming());
+      allow update: if isValidId(feeId)
+        && isValidTreatmentFee(incoming())
+        && incoming().feeNumber == resource.data.feeNumber
+        && incoming().patientId == resource.data.patientId
+        && incoming().treatmentLogId == resource.data.treatmentLogId;
+      allow delete: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if true;
+      allow create: if isValidId(invoiceId) && isValidInvoice(incoming());
+      allow update: if isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().invoiceNumber == resource.data.invoiceNumber
+        && incoming().patientId == resource.data.patientId;
+      allow delete: if false;
+    }
+
+    match /invoice_items/{itemId} {
+      allow read: if true;
+      allow create: if isValidId(itemId)
+        && incoming().keys().hasAll(['invoiceId', 'patientId', 'treatmentLogId', 'treatmentFeeId', 'description', 'unitFee', 'discount', 'netAmount', 'createdAt'])
+        && isValidNonNegativeMoney(incoming().unitFee)
+        && isValidNonNegativeMoney(incoming().discount)
+        && isValidNonNegativeMoney(incoming().netAmount);
+      allow update, delete: if false;
+    }
+
+    // Payments, Uniqueness Locks & Verifications (Immutable once verified/rejected)
+    match /payments/{paymentId} {
+      allow read: if true;
+      allow create: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().verificationStatus == 'Pending Verification';
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && resource.data.verificationStatus == 'Pending Verification'
+        && incoming().amount == resource.data.amount
+        && incoming().transactionReference == resource.data.transactionReference
+        && incoming().treatmentFeeId == resource.data.treatmentFeeId;
+      allow delete: if false;
+    }
+
+    match /payment_ref_locks/{refKey} {
+      allow read: if true;
+      allow create: if isValidId(refKey)
+        && incoming().keys().hasAll(['paymentId', 'transactionReference', 'createdAt'])
+        && incoming().transactionReference is string
+        && incoming().transactionReference.size() <= 120;
+      allow update: if false;
+      allow delete: if isValidId(refKey);
+    }
+
+    match /payment_verifications/{verificationId} {
+      allow read: if true;
+      allow create: if isValidId(verificationId)
+        && incoming().keys().hasAll(['paymentId', 'treatmentFeeId', 'patientId', 'amount', 'status', 'verifiedById', 'verifiedByName', 'verifiedAt'])
+        && incoming().status in ['Verified', 'Rejected']
+        && isValidPositiveMoney(incoming().amount);
+      allow update, delete: if false;
+    }
+
+    // Refunds, Waivers, Adjustments & Audit Logs (Append-only immutable financial trails)
+    match /refunds/{refundId} {
+      allow read: if true;
+      allow create: if isValidId(refundId)
+        && incoming().keys().hasAll(['refundReference', 'patientId', 'treatmentFeeId', 'refundAmount', 'reason', 'approvedById', 'approvedByName', 'refundDate', 'createdAt'])
+        && isValidPositiveMoney(incoming().refundAmount);
+      allow update, delete: if false;
+    }
+
+    match /fee_waivers/{waiverId} {
+      allow read: if true;
+      allow create: if isValidId(waiverId)
+        && incoming().keys().hasAll(['waiverCode', 'patientId', 'treatmentFeeId', 'waivedAmount', 'reason', 'approvedById', 'approvedByName', 'approvedAt'])
+        && isValidPositiveMoney(incoming().waivedAmount);
+      allow update, delete: if false;
+    }
+
+    match /fee_adjustments/{adjustmentId} {
+      allow read: if true;
+      allow create: if isValidId(adjustmentId)
+        && incoming().keys().hasAll(['treatmentFeeId', 'patientId', 'adjustmentType', 'reason', 'approvedById', 'approvedByName', 'createdAt'])
+        && incoming().adjustmentType in ['discount', 'fee_correction', 'due_date_extension', 'reversal'];
+      allow update, delete: if false;
+    }
+
+    match /payment_audit_logs/{auditId} {
+      allow read: if true;
+      allow create: if isValidId(auditId) && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // Multi-Branch & Multi-Doctor Operations
+    match /branches/{branchId} {
+      allow read: if true;
+      allow create, update: if isValidId(branchId)
+        && incoming().keys().hasAll(['branchCode', 'name', 'isActive', 'createdAt'])
+        && incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 200;
+      allow delete: if isValidId(branchId);
+    }
+
+    match /doctors/{doctorId} {
+      allow read: if true;
+      allow create, update: if isValidId(doctorId)
+        && incoming().keys().hasAll(['doctorCode', 'userId', 'fullName', 'email', 'specialization', 'consultationFee', 'workingStatus', 'accountStatus', 'createdAt'])
+        && incoming().fullName is string && incoming().fullName.size() > 0 && incoming().fullName.size() <= 200
+        && isValidNonNegativeMoney(incoming().consultationFee)
+        && incoming().workingStatus in ['Active', 'On Leave', 'Visiting', 'Suspended']
+        && incoming().accountStatus in ['Active', 'Inactive'];
+      allow delete: if isValidId(doctorId);
+    }
+
+    match /doctor_leave/{leaveId} {
+      allow read: if true;
+      allow create, update: if isValidId(leaveId)
+        && incoming().keys().hasAll(['doctorId', 'doctorName', 'leaveType', 'startDate', 'endDate', 'status', 'createdAt'])
+        && incoming().leaveType in ['Sick Leave', 'Personal Leave', 'Emergency Leave', 'Vacation']
+        && incoming().status in ['Pending', 'Approved', 'Rejected'];
+      allow delete: if isValidId(leaveId);
+    }
+
+    match /clinic_holidays/{holidayId} {
+      allow read: if true;
+      allow create, update: if isValidId(holidayId)
+        && incoming().keys().hasAll(['title', 'date', 'createdBy', 'createdAt']);
+      allow delete: if isValidId(holidayId);
+    }
+
+    match /doctor_attendance/{attendanceId} {
+      allow read: if true;
+      allow create, update: if isValidId(attendanceId)
+        && incoming().keys().hasAll(['doctorId', 'doctorName', 'branchId', 'date', 'status', 'createdAt'])
+        && incoming().status in ['Present', 'Late', 'Half Day', 'Absent', 'On Leave'];
+      allow delete: if false;
+    }
+
+    // Doctor Compensation & Commission Ledger
+    match /doctor_commission_rules/{ruleId} {
+      allow read: if true;
+      allow create, update: if isValidId(ruleId)
+        && incoming().keys().hasAll(['doctorId', 'doctorName', 'model', 'effectiveDate', 'isActive', 'createdAt']);
+      allow delete: if false;
+    }
+
+    match /doctor_commission_ledger/{ledgerId} {
+      allow read: if true;
+      allow create: if isValidId(ledgerId)
+        && incoming().keys().hasAll(['ledgerCode', 'doctorId', 'doctorName', 'entryType', 'grossAmount', 'doctorShare', 'clinicShare', 'status', 'createdAt'])
+        && (incoming().doctorShare is int || incoming().doctorShare is float);
+      allow update: if isValidId(ledgerId)
+        && incoming().ledgerCode == resource.data.ledgerCode
+        && incoming().doctorId == resource.data.doctorId
+        && incoming().doctorShare == resource.data.doctorShare;
+      allow delete: if false;
+    }
+
+    match /commission_locks/{lockKey} {
+      allow read: if true;
+      allow create: if isValidId(lockKey)
+        && incoming().keys().hasAll(['ledgerId', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    // Multi-Doctor Shared Patient Care Team & Referrals
+    match /patient_doctor_assignments/{assignmentId} {
+      allow read: if true;
+      allow create, update: if isValidId(assignmentId)
+        && incoming().keys().hasAll(['patientId', 'doctorId', 'assignmentRole', 'isActive', 'assignedAt']);
+      allow delete: if isValidId(assignmentId);
+    }
+
+    match /doctor_referrals/{referralId} {
+      allow read: if true;
+      allow create, update: if isValidId(referralId)
+        && incoming().keys().hasAll(['referralCode', 'patientId', 'fromDoctorId', 'toDoctorId', 'status', 'createdAt']);
+      allow delete: if isValidId(referralId);
+    }
+
+    match /treatment_collaborators/{collabId} {
+      allow read: if true;
+      allow create, update: if isValidId(collabId)
+        && incoming().keys().hasAll(['treatmentLogId', 'patientId', 'doctorId', 'role', 'createdAt']);
+      allow delete: if isValidId(collabId);
+    }
+
+    // Clinic Rooms, Chairs, Equipment & Maintenance
+    match /rooms/{roomId} {
+      allow read: if true;
+      allow create, update: if isValidId(roomId)
+        && incoming().keys().hasAll(['assetCode', 'name', 'roomType', 'branchId', 'availabilityStatus', 'createdAt']);
+      allow delete: if isValidId(roomId);
+    }
+
+    match /dental_chairs/{chairId} {
+      allow read: if true;
+      allow create, update: if isValidId(chairId)
+        && incoming().keys().hasAll(['assetCode', 'name', 'roomId', 'branchId', 'availabilityStatus', 'maintenanceStatus', 'createdAt']);
+      allow delete: if isValidId(chairId);
+    }
+
+    match /equipment/{equipmentId} {
+      allow read: if true;
+      allow create, update: if isValidId(equipmentId)
+        && incoming().keys().hasAll(['assetId', 'name', 'category', 'branchId', 'condition', 'createdAt'])
+        && isValidNonNegativeMoney(incoming().purchaseCost);
+      allow delete: if isValidId(equipmentId);
+    }
+
+    match /technicians/{technicianId} {
+      allow read: if true;
+      allow create, update: if isValidId(technicianId)
+        && incoming().keys().hasAll(['name', 'phone', 'specialty', 'isActive', 'createdAt']);
+      allow delete: if isValidId(technicianId);
+    }
+
+    match /maintenance_tickets/{ticketId} {
+      allow read: if true;
+      allow create, update: if isValidId(ticketId)
+        && incoming().keys().hasAll(['ticketNumber', 'equipmentId', 'status', 'priority', 'repairCost', 'createdAt'])
+        && isValidNonNegativeMoney(incoming().repairCost);
+      allow delete: if isValidId(ticketId);
+    }
+
+    match /maintenance_expenses/{expenseId} {
+      allow read: if true;
+      allow create: if isValidId(expenseId)
+        && incoming().keys().hasAll(['ticketId', 'equipmentId', 'amount', 'date', 'createdAt'])
+        && isValidNonNegativeMoney(incoming().amount);
+      allow update, delete: if false;
+    }
+
+    match /pharmacy_inventory/{itemId} {
+      allow read: if true;
+      allow create, update: if isValidId(itemId)
+        && incoming().keys().hasAll(['skuCode', 'medicineName', 'stockQuantity', 'branchId', 'createdAt'])
+        && (incoming().stockQuantity is int || incoming().stockQuantity is float) && incoming().stockQuantity >= 0;
+      allow delete: if isValidId(itemId);
+    }
+
+    // Notifications & System Administration
+    match /notifications/{notificationId} {
+      allow read: if true;
+      allow create, update: if isValidId(notificationId)
+        && incoming().keys().hasAll(['category', 'title', 'message', 'channel', 'deliveryStatus', 'createdAt']);
+      allow delete: if isValidId(notificationId);
+    }
+
+    match /notification_settings/{settingId} {
+      allow read, write: if true;
+    }
+
+    match /login_activity/{activityId} {
+      allow read: if true;
+      allow create: if isValidId(activityId)
+        && incoming().keys().hasAll(['userId', 'userEmail', 'status', 'timestamp']);
+      allow update, delete: if false;
+    }
+
+    match /system_audit_logs/{auditId} {
+      allow read: if true;
+      allow create: if isValidId(auditId)
+        && incoming().keys().hasAll(['category', 'action', 'entityType', 'entityId', 'actorId', 'details', 'timestamp'])
+        && incoming().details is string && incoming().details.size() <= 2000;
+      allow update, delete: if false;
+    }
+
+    match /backup_records/{backupId} {
+      allow read: if true;
+      allow create: if isValidId(backupId)
+        && incoming().keys().hasAll(['backupCode', 'totalDocuments', 'checksumSha256', 'status', 'createdAt']);
+      allow update, delete: if false;
     }
   }
 }
