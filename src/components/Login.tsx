@@ -1,19 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { AppLogo, BrandTitle, PoweredByBadge } from './BrandLogo';
+import { AppLogo } from './BrandLogo';
 import {
-  Key,
   Mail,
   User,
-  ShieldCheck,
-  Languages,
-  UserCheck,
   Eye,
   EyeOff,
   Building2,
   Lock,
   ArrowRight,
-  Users
+  ShieldCheck,
+  UserCheck
 } from 'lucide-react';
 
 type LoginPortal = 'staff' | 'admin';
@@ -43,6 +40,7 @@ export const Login: React.FC = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [name, setName] = useState('');
   const [clinicName, setClinicName] = useState('');
   const [error, setError] = useState('');
@@ -66,6 +64,7 @@ export const Login: React.FC = () => {
   const handlePortalSwitch = (target: LoginPortal) => {
     setPortal(target);
     setError('');
+    setShowForgotHelp(false);
     setShowStaffSwitchHint(false);
     if (target === 'staff') {
       setIsSetupMode(false);
@@ -80,6 +79,7 @@ export const Login: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setShowForgotHelp(false);
     setShowStaffSwitchHint(false);
     setLoading(true);
 
@@ -130,172 +130,127 @@ export const Login: React.FC = () => {
   };
 
   const isStaffPortal = portal === 'staff';
+  const brandName = clinicSettings?.softwareName?.trim() || 'Modern Dental Pro';
+  const poweredByName = clinicSettings?.poweredByName?.trim() || '';
+  const showPoweredBy = clinicSettings?.showPoweredBy !== false && Boolean(poweredByName);
+  const subBrandLine = showPoweredBy
+    ? `POWERED BY ${poweredByName.toUpperCase()}`
+    : (language === 'bn' ? 'ডেন্টাল ক্লিনিক ম্যানেজমেন্ট' : 'DENTAL CLINIC MANAGEMENT');
 
   return (
-    <div id="login-container" className="min-h-screen bg-gradient-to-br from-blue-50 via-teal-50 to-indigo-100 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8 font-sans">
-      
-      {/* Language switcher on top right */}
-      <div className="absolute top-4 right-4 flex items-center space-x-2 bg-white/50 backdrop-blur px-3 py-1.5 rounded-full shadow-sm border border-white/70">
-        <Languages className="w-4 h-4 text-blue-600" />
-        <button
-          id="btn-lang-bn"
-          type="button"
-          onClick={() => setLanguage('bn')}
-          className={`text-xs font-semibold px-2 py-0.5 rounded transition ${language === 'bn' ? 'bg-blue-100 text-blue-800' : 'text-slate-600 hover:text-slate-900'}`}
-        >
-          বাংলা
-        </button>
-        <button
-          id="btn-lang-en"
-          type="button"
-          onClick={() => setLanguage('en')}
-          className={`text-xs font-semibold px-2 py-0.5 rounded transition ${language === 'en' ? 'bg-blue-100 text-blue-800' : 'text-slate-600 hover:text-slate-900'}`}
-        >
-          English
-        </button>
-      </div>
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <div className="mx-auto h-20 w-20 flex items-center justify-center filter drop-shadow-md">
-          <AppLogo
-            softwareLogoType={clinicSettings?.softwareLogoType}
-            softwareLogoImage={clinicSettings?.softwareLogoImage}
-            logoColor={clinicSettings?.logoColor}
-            alt={clinicSettings?.softwareName || 'System Logo'}
-            className="h-20 w-20 shrink-0"
-          />
+    <div id="login-container" className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-2 font-sans bg-white">
+      {/* Left Half: Pure White Clean Login Form */}
+      <div className="relative flex flex-col justify-center px-6 sm:px-12 lg:px-16 py-10 bg-white">
+        {/* Minimal Language Toggle */}
+        <div className="absolute top-5 right-5 flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/70 p-0.5">
+          <button
+            id="btn-lang-bn"
+            type="button"
+            onClick={() => setLanguage('bn')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+              language === 'bn' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            বাংলা
+          </button>
+          <button
+            id="btn-lang-en"
+            type="button"
+            onClick={() => setLanguage('en')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+              language === 'en' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            English
+          </button>
         </div>
 
-        <h1 id="login-heading" className="mt-4 flex justify-center">
-          <BrandTitle
-            size="lg"
-            showSubtitle={false}
-            softwareName={clinicSettings?.softwareName}
-            logoColor={clinicSettings?.logoColor}
-            language={language}
-          />
-        </h1>
+        <div className="w-full max-w-[390px] mx-auto">
+          {/* Brand Header Lockup */}
+          <div className="flex items-center gap-3.5 mb-10">
+            <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200/80 shadow-md shadow-slate-200/60 flex items-center justify-center p-1.5 shrink-0">
+              <AppLogo
+                softwareLogoType={clinicSettings?.softwareLogoType}
+                softwareLogoImage={clinicSettings?.softwareLogoImage}
+                logoColor={clinicSettings?.logoColor}
+                alt={brandName}
+                className="w-9 h-9 object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg font-extrabold text-slate-950 tracking-tight leading-tight truncate">
+                {brandName}
+              </h2>
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 mt-0.5 truncate">
+                {subBrandLine}
+              </p>
+            </div>
+          </div>
 
-        <p className="mt-2 text-center text-xs font-black uppercase tracking-widest text-teal-800">
-          {isStaffPortal
-            ? (language === 'bn' ? 'ইউজার ও স্টাফ লগইন পোর্টাল' : 'Staff & User Login Portal')
-            : isSetupMode && !hasSuperAdmin
-              ? (language === 'bn' ? 'প্রথমবার সুপার অ্যাডমিন সেটআপ' : 'First-Time Super Admin Setup')
-              : (language === 'bn'
-                  ? (clinicSettings?.loginTitleBn || 'সুপার অ্যাডমিন লগইন পোর্টাল')
-                  : (clinicSettings?.loginTitleEn || 'Super Admin Login Portal'))}
-        </p>
+          {/* Welcome Heading */}
+          <h1 id="login-heading" className="text-2xl sm:text-[28px] font-extrabold text-slate-950 tracking-tight">
+            {portal === 'admin' && isSetupMode && !hasSuperAdmin
+              ? (language === 'bn' ? 'সুপার অ্যাডমিন সেটআপ' : 'Super Admin Setup')
+              : (language === 'bn' ? 'স্বাগতম' : 'Welcome Back')}
+          </h1>
 
-        <p className="mt-1 text-center text-[11px] text-slate-500 font-bold">
-          {isStaffPortal
-            ? (language === 'bn'
-                ? 'সুপার অ্যাডমিন কর্তৃক তৈরি ডক্টর, সহকারী ও স্টাফ অ্যাকাউন্ট লগইন'
-                : 'Dedicated sign-in for Doctors, Assistants & Staff created by Super Admin')
-            : (language === 'bn'
-                ? (clinicSettings?.loginSubtitleBn || 'ডিজিটাল পেশেন্ট ও প্রেসক্রিপশন ম্যানেজমেন্ট সিস্টেম')
-                : (clinicSettings?.loginSubtitleEn || 'Clinic Owner & System Administrator Access'))}
-        </p>
-      </div>
-
-      <div className="mt-7 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="glass-card-heavy py-7 px-5 rounded-3xl shadow-xl border border-white/80 sm:px-8 bg-white/75 backdrop-blur-md">
-          
-          {/* Dual Portal Switcher */}
-          <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100/90 rounded-2xl border border-slate-200/70 mb-6">
+          {/* Compact Dual Portal Switcher */}
+          <div className="mt-5 mb-6 grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70">
             <button
               id="portal-tab-staff"
               type="button"
               onClick={() => handlePortalSwitch('staff')}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 isStaffPortal
-                  ? 'bg-white text-teal-700 shadow-sm border border-teal-100'
+                  ? 'bg-white text-slate-950 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              <UserCheck className="w-4 h-4 shrink-0" />
-              <span>{language === 'bn' ? 'ইউজার / স্টাফ লগইন' : 'User / Staff Login'}</span>
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{language === 'bn' ? 'ইউজার / স্টাফ' : 'User / Staff'}</span>
             </button>
-
             <button
               id="portal-tab-admin"
               type="button"
               onClick={() => handlePortalSwitch('admin')}
-              className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 !isStaffPortal
-                  ? 'bg-white text-blue-700 shadow-sm border border-blue-100'
+                  ? 'bg-white text-slate-950 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>{language === 'bn' ? 'সুপার অ্যাডমিন' : 'Super Admin'}</span>
             </button>
           </div>
 
-          {/* Portal Context Banner */}
-          {isStaffPortal ? (
-            <div className="mb-5 rounded-2xl bg-teal-50/70 border border-teal-200/70 p-3.5 flex items-start gap-3">
-              <div className="p-2 bg-teal-100 text-teal-700 rounded-xl shrink-0">
-                <Users className="w-4 h-4" />
-              </div>
-              <div className="text-left">
-                <p className="text-xs font-extrabold text-teal-900">
-                  {language === 'bn' ? 'সুপার অ্যাডমিন তৈরি ইউজার পোর্টাল' : 'Super Admin Provisioned User Access'}
-                </p>
-                <p className="text-[11px] text-teal-700 font-medium mt-0.5 leading-snug">
-                  {language === 'bn'
-                    ? 'আপনার সুপার অ্যাডমিন যে ইমেইল ও পাসওয়ার্ড তৈরি করে দিয়েছেন, সেটি দিয়ে লগইন করুন।'
-                    : 'Sign in with the email and password assigned to you by your Clinic Super Admin.'}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="mb-5 rounded-2xl bg-blue-50/70 border border-blue-200/70 p-3.5 flex items-start gap-3">
-              <div className="p-2 bg-blue-100 text-blue-700 rounded-xl shrink-0">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div className="text-left">
-                <p className="text-xs font-extrabold text-blue-900">
-                  {isSetupMode && !hasSuperAdmin
-                    ? (language === 'bn' ? 'প্রাথমিক সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি করুন' : 'Initialize Clinic Super Admin')
-                    : (language === 'bn' ? 'সুপার অ্যাডমিন কন্ট্রোল পোর্টাল' : 'Super Admin Control Portal')}
-                </p>
-                <p className="text-[11px] text-blue-700 font-medium mt-0.5 leading-snug">
-                  {isSetupMode && !hasSuperAdmin
-                    ? (language === 'bn'
-                        ? 'সিস্টেমে এখনো কোনো সুপার অ্যাডমিন নেই। প্রথম অ্যাডমিন অ্যাকাউন্ট তৈরি করে শুরু করুন।'
-                        : 'No Super Admin account exists yet. Create the master Super Admin account to manage clinic staff.')
-                    : (language === 'bn'
-                        ? 'অন্যান্য ইউজার তৈরি, পারমিশন কন্ট্রোল এবং সম্পূর্ণ ক্লিনিক পরিচালনার জন্য।'
-                        : 'Master administrator login to manage clinic operations and create user accounts.')}
-                </p>
-              </div>
-            </div>
-          )}
-
+          {/* Error Banner */}
           {error && (
-            <div id="login-error-msg" className="mb-4 bg-rose-50 border-l-4 border-rose-500 p-3.5 rounded-xl text-xs text-rose-800 font-semibold space-y-2">
+            <div id="login-error-msg" className="mb-5 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-3 text-xs font-semibold text-rose-800 space-y-2">
               <p>{error}</p>
               {showStaffSwitchHint && (
                 <button
                   type="button"
                   onClick={handleSwitchAndSignInStaff}
-                  className="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 bg-[#050814] hover:bg-slate-800 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg transition cursor-pointer"
                 >
-                  <span>{language === 'bn' ? 'স্টাফ পোর্টালে সুইচ করে লগইন করুন' : 'Switch to User/Staff Login & Sign In'}</span>
+                  <span>{language === 'bn' ? 'স্টাফ পোর্টালে লগইন করুন' : 'Switch to User / Staff & Sign In'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
           )}
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
+          {/* Form */}
+          <form className="space-y-5" onSubmit={handleSubmit}>
             {portal === 'admin' && isSetupMode && !hasSuperAdmin && (
               <>
                 <div>
-                  <label htmlFor="reg-name" className="block text-xs font-bold text-slate-700 mb-1">
-                    {language === 'bn' ? 'সুপার অ্যাডমিন / প্রধান ডাক্তারের নাম' : 'Super Admin / Doctor Name'} *
+                  <label htmlFor="reg-name" className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">
+                    {language === 'bn' ? 'সুপার অ্যাডমিনের নাম *' : 'Super Admin / Doctor Name *'}
                   </label>
                   <div className="relative">
+                    <User className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
                       id="reg-name"
                       type="text"
@@ -303,36 +258,36 @@ export const Login: React.FC = () => {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder={language === 'bn' ? 'যেমন: ডাঃ আশরাফুল ইসলাম' : 'e.g. Dr. Ashraful Islam'}
-                      className="w-full pl-10 pr-3 py-2.5 border border-slate-200 rounded-xl bg-white/80 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm outline-none transition"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-indigo-500/15 transition"
                     />
-                    <User className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="reg-clinic" className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="reg-clinic" className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">
                     {language === 'bn' ? 'ক্লিনিক / চেম্বারের নাম' : 'Clinic / Chamber Name'}
                   </label>
                   <div className="relative">
+                    <Building2 className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
                       id="reg-clinic"
                       type="text"
                       value={clinicName}
                       onChange={(e) => setClinicName(e.target.value)}
                       placeholder={language === 'bn' ? 'যেমন: মডার্ন ডেন্টাল কেয়ার' : 'e.g. Modern Dental Care'}
-                      className="w-full pl-10 pr-3 py-2.5 border border-slate-200 rounded-xl bg-white/80 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm outline-none transition"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-indigo-500/15 transition"
                     />
-                    <Building2 className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
                   </div>
                 </div>
               </>
             )}
 
             <div>
-              <label htmlFor="login-email" className="block text-xs font-bold text-slate-700 mb-1">
-                {language === 'bn' ? 'ইমেইল এড্রেস' : 'Email Address'} *
+              <label htmlFor="login-email" className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">
+                {language === 'bn' ? 'ইমেইল এড্রেস *' : 'USER EMAIL *'}
               </label>
               <div className="relative">
+                <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
                   id="login-email"
                   type="email"
@@ -341,19 +296,28 @@ export const Login: React.FC = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={isStaffPortal ? 'staff@clinic.com' : 'admin@clinic.com'}
-                  className={`w-full pl-10 pr-3 py-2.5 border border-slate-200 rounded-xl bg-white/80 focus:bg-white focus:ring-2 text-sm outline-none transition ${
-                    isStaffPortal ? 'focus:ring-teal-500 focus:border-teal-500' : 'focus:ring-blue-500 focus:border-blue-500'
-                  }`}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-indigo-500/15 transition"
                 />
-                <Mail className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
               </div>
             </div>
 
             <div>
-              <label htmlFor="login-password" className="block text-xs font-bold text-slate-700 mb-1">
-                {language === 'bn' ? 'পাসওয়ার্ড' : 'Password'} *
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="login-password" className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                  {language === 'bn' ? 'পাসওয়ার্ড *' : 'PASSWORD *'}
+                </label>
+                {!isSetupMode && (
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotHelp((prev) => !prev)}
+                    className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 transition cursor-pointer"
+                  >
+                    {language === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot Password?'}
+                  </button>
+                )}
+              </div>
               <div className="relative">
+                <Lock className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
@@ -362,28 +326,37 @@ export const Login: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className={`w-full pl-10 pr-10 py-2.5 border border-slate-200 rounded-xl bg-white/80 focus:bg-white focus:ring-2 text-sm outline-none transition ${
-                    isStaffPortal ? 'focus:ring-teal-500 focus:border-teal-500' : 'focus:ring-blue-500 focus:border-blue-500'
-                  }`}
+                  className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-indigo-500/15 transition"
                 />
-                <Key className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-2.5 p-0.5 text-slate-400 hover:text-slate-600 transition cursor-pointer"
+                  className="absolute right-3 top-3 p-0.5 text-slate-400 hover:text-slate-600 transition cursor-pointer"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {showForgotHelp && (
+                <p className="mt-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 leading-relaxed">
+                  {isStaffPortal
+                    ? (language === 'bn'
+                        ? 'পাসওয়ার্ড রিসেট করতে আপনার ক্লিনিকের সুপার অ্যাডমিনের সাথে যোগাযোগ করুন।'
+                        : 'Please ask your Clinic Super Admin to reset your account password from Staff Management.')
+                    : (language === 'bn'
+                        ? 'সুপার অ্যাডমিন পাসওয়ার্ড পরিবর্তনের জন্য সিস্টেম অ্যাডমিনিস্ট্রেটরের সাথে যোগাযোগ করুন।'
+                        : 'For Super Admin credential recovery, contact your system administrator.')}
+                </p>
+              )}
             </div>
 
             {portal === 'admin' && isSetupMode && !hasSuperAdmin && (
               <div>
-                <label htmlFor="reg-confirm-password" className="block text-xs font-bold text-slate-700 mb-1">
-                  {language === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm Password'} *
+                <label htmlFor="reg-confirm-password" className="block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">
+                  {language === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন *' : 'CONFIRM PASSWORD *'}
                 </label>
                 <div className="relative">
+                  <Lock className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                   <input
                     id="reg-confirm-password"
                     type={showPassword ? 'text' : 'password'}
@@ -392,55 +365,36 @@ export const Login: React.FC = () => {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pl-10 pr-3 py-2.5 border border-slate-200 rounded-xl bg-white/80 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm outline-none transition"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-indigo-500/15 transition"
                   />
-                  <Lock className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
                 </div>
               </div>
             )}
 
-            <div className="pt-1">
-              <button
-                id="btn-login-submit"
-                type="submit"
-                disabled={loading}
-                className={`w-full flex justify-center items-center gap-2 py-3 px-4 border border-transparent rounded-xl shadow-lg text-sm font-bold text-white transition disabled:opacity-50 cursor-pointer ${
-                  isStaffPortal
-                    ? 'bg-gradient-to-r from-teal-600 to-emerald-700 hover:from-teal-700 hover:to-emerald-800 shadow-teal-200/60 focus:ring-2 focus:ring-offset-2 focus:ring-teal-500'
-                    : 'bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 shadow-blue-200/60 focus:ring-2 focus:ring-offset-2 focus:ring-blue-500'
-                }`}
-              >
-                {loading ? (
-                  t('loading')
-                ) : portal === 'admin' && isSetupMode && !hasSuperAdmin ? (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{language === 'bn' ? 'সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি করুন' : 'Create Super Admin Account'}</span>
-                  </>
-                ) : isStaffPortal ? (
-                  <>
-                    <UserCheck className="w-4 h-4" />
-                    <span>{language === 'bn' ? 'ইউজার পোর্টালে লগইন করুন' : 'Sign In as User / Staff'}</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{language === 'bn' ? 'সুপার অ্যাডমিন লগইন করুন' : 'Sign In as Super Admin'}</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <button
+              id="btn-login-submit"
+              type="submit"
+              disabled={loading}
+              className="w-full mt-2 flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-[#050814] hover:bg-slate-900 text-white text-xs font-extrabold uppercase tracking-[0.12em] shadow-lg shadow-slate-900/15 transition disabled:opacity-50 cursor-pointer"
+            >
+              {loading ? (
+                <span>{t('loading')}</span>
+              ) : portal === 'admin' && isSetupMode && !hasSuperAdmin ? (
+                <>
+                  <span>{language === 'bn' ? 'সুপার অ্যাডমিন তৈরি করুন' : 'CREATE SUPER ADMIN'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              ) : (
+                <>
+                  <span>{language === 'bn' ? 'ওয়ার্কস্পেসে লগইন করুন' : 'AUTHENTICATE WORKSPACE'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
           </form>
 
-          {/* Footer info depending on portal */}
-          <div className="mt-6 pt-4 border-t border-slate-200/70 text-center">
-            {isStaffPortal ? (
-              <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-                {language === 'bn'
-                  ? 'নতুন ইউজার তৈরি বা পাসওয়ার্ড ভুলে গেলে আপনার ক্লিনিকের সুপার অ্যাডমিনের সাথে যোগাযোগ করুন।'
-                  : 'Need an account or forgot your password? Contact your Clinic Super Admin to create or reset your credentials.'}
-              </p>
-            ) : !hasSuperAdmin ? (
+          {!isStaffPortal && !hasSuperAdmin && (
+            <div className="mt-5 text-center">
               <button
                 id="btn-switch-auth"
                 type="button"
@@ -448,34 +402,59 @@ export const Login: React.FC = () => {
                   setIsSetupMode(!isSetupMode);
                   setError('');
                 }}
-                className="text-xs font-bold text-blue-600 hover:text-blue-700 transition cursor-pointer"
+                className="text-xs font-bold text-indigo-600 hover:text-indigo-700 transition cursor-pointer"
               >
                 {isSetupMode
                   ? (language === 'bn' ? 'ইতিমধ্যেই সুপার অ্যাডমিন আছে? লগইন করুন' : 'Already have a Super Admin account? Sign In')
                   : (language === 'bn' ? 'নতুন সুপার অ্যাডমিন সেটআপ করুন' : 'First-time setup? Create Super Admin')}
               </button>
-            ) : (
-              <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
-                {language === 'bn'
-                  ? 'ডক্টর, অ্যাসিস্ট্যান্ট বা অন্যান্য ইউজার লগইন করতে উপরের "ইউজার / স্টাফ লগইন" ট্যাব ব্যবহার করুন।'
-                  : 'Staff, Doctors, and Assistants created by Super Admin should sign in via the "User / Staff Login" tab above.'}
-              </p>
-            )}
-          </div>
+            </div>
+          )}
         </div>
+      </div>
 
-        {/* Powered By Company Badge */}
-        {clinicSettings?.showPoweredBy !== false && (clinicSettings?.poweredByName || clinicSettings?.poweredByLogo) && (
-          <div className="mt-6 flex justify-center">
-            <PoweredByBadge
-              poweredByName={clinicSettings?.poweredByName}
-              poweredByLogo={clinicSettings?.poweredByLogo}
-              poweredByUrl={clinicSettings?.poweredByUrl}
-              showPoweredBy={clinicSettings?.showPoweredBy}
-              variant="login"
-            />
+      {/* Right Half: Deep Midnight Indigo Ambient Showcase */}
+      <div className="relative hidden lg:flex items-center justify-center p-12 overflow-hidden bg-[linear-gradient(135deg,#090b18_0%,#17163b_52%,#1d1a4a_100%)]">
+        {/* Subtle Ambient Violet Glow */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_72%_48%,rgba(88,80,236,0.28),transparent_58%)] pointer-events-none" />
+        {/* Delicate Grid Overlay */}
+        <div className="absolute inset-0 opacity-[0.07] bg-[linear-gradient(to_right,#ffffff_1px,transparent_1px),linear-gradient(to_bottom,#ffffff_1px,transparent_1px)] bg-[size:64px_64px] pointer-events-none" />
+
+        {/* Frosted Center Emblem Card */}
+        <div className="relative z-10 w-full max-w-[390px] rounded-[28px] border border-white/[0.14] bg-white/[0.06] backdrop-blur-xl px-10 py-12 text-center shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65)]">
+          {/* Dashed Outer Ring + Circular White Emblem */}
+          <div className="mx-auto w-fit p-3.5 rounded-full border border-dashed border-white/25">
+            <div className="w-28 h-28 rounded-full bg-white shadow-[0_0_50px_rgba(129,140,248,0.35)] flex items-center justify-center p-4">
+              <AppLogo
+                softwareLogoType={clinicSettings?.softwareLogoType}
+                softwareLogoImage={clinicSettings?.softwareLogoImage}
+                logoColor={clinicSettings?.logoColor}
+                alt={brandName}
+                className="w-20 h-20 object-contain"
+              />
+            </div>
           </div>
-        )}
+
+          <h2 className="mt-7 text-2xl font-extrabold text-white tracking-tight">
+            {brandName}
+          </h2>
+          <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-indigo-200/80">
+            {subBrandLine}
+          </p>
+
+          <div className="my-7 h-px w-full bg-white/10" />
+
+          <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">
+            {language === 'bn' ? 'সিস্টেম অথেনটিকেশন' : 'AUTHENTICATING SYSTEM'}
+          </p>
+          <p className="mt-1.5 text-xs font-semibold text-white/90">
+            {showPoweredBy
+              ? `Powered by ${poweredByName}`
+              : isStaffPortal
+              ? (language === 'bn' ? 'ডক্টর ও স্টাফ পোর্টাল' : 'Doctor & Staff Portal')
+              : (language === 'bn' ? 'সুপার অ্যাডমিন পোর্টাল' : 'Super Admin Portal')}
+          </p>
+        </div>
       </div>
     </div>
   );
