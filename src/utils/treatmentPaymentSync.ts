@@ -187,15 +187,13 @@ export async function collectTreatmentDuePayment(params: {
   paymentMethod: PaymentMethod | string;
   note?: string;
   targetTreatmentId?: string;
+  customAllocations?: { treatmentId: string; amount: number }[];
   branchId?: string;
   currentUser: UserProfile | null;
   language: 'bn' | 'en';
 }): Promise<{ appliedAmount: number; settledTitles: string[]; receiptCode: string }> {
   const today = getTodayLocalDate();
-  const requestedPaisa = toPaisa(params.amount);
-  if (requestedPaisa <= 0) {
-    throw new Error(params.language === 'bn' ? 'সঠিক টাকার পরিমাণ লিখুন।' : 'Please enter a valid payment amount.');
-  }
+  const hasCustomAllocations = Array.isArray(params.customAllocations) && params.customAllocations.length > 0;
 
   const candidateTreatments = params.treatments
     .filter((t) => t.patientId === params.patientId)
@@ -211,25 +209,64 @@ export async function collectTreatmentDuePayment(params: {
   if (totalDuePaisa <= 0) {
     throw new Error(params.language === 'bn' ? 'এই রোগীর কোনো বকেয়া নেই।' : 'No outstanding due found for this patient.');
   }
-  if (requestedPaisa > totalDuePaisa) {
-    throw new Error(
-      params.language === 'bn'
-        ? `সর্বোচ্চ ${formatBDT(fromPaisa(totalDuePaisa))} পর্যন্ত বকেয়া নেওয়া যাবে।`
-        : `Maximum collectable due is ${formatBDT(fromPaisa(totalDuePaisa))}.`
-    );
+
+  let plan: { treatment: Treatment; payPaisa: number }[] = [];
+
+  if (hasCustomAllocations) {
+    const allocMap = new Map<string, number>();
+    params.customAllocations!.forEach((a) => {
+      const paisa = Math.max(0, toPaisa(a.amount));
+      if (paisa > 0) allocMap.set(a.treatmentId, paisa);
+    });
+
+    for (const item of candidateTreatments) {
+      const reqPaisa = allocMap.get(item.treatment.id) || 0;
+      if (reqPaisa <= 0) continue;
+      if (reqPaisa > item.duePaisa) {
+        throw new Error(
+          params.language === 'bn'
+            ? `"${item.treatment.treatmentName}"-এ সর্বোচ্চ ${formatBDT(fromPaisa(item.duePaisa))} দেওয়া যাবে।`
+            : `Allocation for "${item.treatment.treatmentName}" cannot exceed ${formatBDT(fromPaisa(item.duePaisa))}.`
+        );
+      }
+      plan.push({ treatment: item.treatment, payPaisa: reqPaisa });
+    }
+
+    if (plan.length === 0) {
+      throw new Error(params.language === 'bn' ? 'অন্তত একটি ট্রিটমেন্টে টাকার পরিমাণ দিন।' : 'Enter a payment amount for at least one treatment.');
+    }
+  } else {
+    const requestedPaisa = toPaisa(params.amount);
+    if (requestedPaisa <= 0) {
+      throw new Error(params.language === 'bn' ? 'সঠিক টাকার পরিমাণ লিখুন।' : 'Please enter a valid payment amount.');
+    }
+    if (requestedPaisa > totalDuePaisa) {
+      throw new Error(
+        params.language === 'bn'
+          ? `সর্বোচ্চ ${formatBDT(fromPaisa(totalDuePaisa))} পর্যন্ত বকেয়া নেওয়া যাবে।`
+          : `Maximum collectable due is ${formatBDT(fromPaisa(totalDuePaisa))}.`
+      );
+    }
+
+    let remainingPaisa = requestedPaisa;
+    for (const item of candidateTreatments) {
+      if (remainingPaisa <= 0) break;
+      const payPaisa = Math.min(remainingPaisa, item.duePaisa);
+      plan.push({ treatment: item.treatment, payPaisa });
+      remainingPaisa -= payPaisa;
+    }
   }
 
-  let remainingPaisa = requestedPaisa;
   const settledTitles: string[] = [];
   const receiptCode = generateDocCode('RCP');
   let primaryTreatmentId = params.targetTreatmentId || '';
   let primaryDoctorId = '';
   let primaryBranchId = params.branchId || 'branch_main';
+  let appliedPaisa = 0;
 
-  for (const item of candidateTreatments) {
-    if (remainingPaisa <= 0) break;
-    const t = item.treatment;
-    const payPaisa = Math.min(remainingPaisa, item.duePaisa);
+  for (const step of plan) {
+    const t = step.treatment;
+    const payPaisa = step.payPaisa;
     const payAmt = fromPaisa(payPaisa);
 
     const prevPaidPaisa = Math.max(0, toPaisa(t.paidAmount));
@@ -262,10 +299,10 @@ export async function collectTreatmentDuePayment(params: {
     if (t.branchId) primaryBranchId = t.branchId;
 
     settledTitles.push(`${t.treatmentName} (${formatBDT(payAmt)})`);
-    remainingPaisa -= payPaisa;
+    appliedPaisa += payPaisa;
   }
 
-  const appliedAmount = fromPaisa(requestedPaisa - remainingPaisa);
+  const appliedAmount = fromPaisa(appliedPaisa);
   const descNote = params.note?.trim() ? ` · ${params.note.trim()}` : '';
 
   await params.addTransaction({

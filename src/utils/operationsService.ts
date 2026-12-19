@@ -35,6 +35,7 @@ import {
   NotificationCategory,
   NotificationChannel,
   NotificationSettings,
+  Patient,
   PatientDoctorAssignment,
   PharmacyItem,
   SystemAuditLog,
@@ -54,6 +55,7 @@ import {
   toPaisa,
 } from './clinicalBilling';
 import { handleFirestoreError, OperationType } from './firestoreError';
+import { normalizePhoneNumber } from './patientProfile';
 
 // =========================================================================
 // 1. CONSTANTS, SCHEDULE & CONFLICT CHECKING ENGINE
@@ -2041,4 +2043,122 @@ export async function verifyAndRestoreClinicBackup(
   });
 
   return { valid: true, totalDocs, collectionCounts: counts };
+}
+
+const PATIENT_LINKED_COLLECTIONS: {
+  name: string;
+  updateNameField?: boolean;
+  updatePhoneField?: boolean;
+}[] = [
+  { name: 'appointments', updateNameField: true, updatePhoneField: true },
+  { name: 'treatments', updateNameField: true },
+  { name: 'prescriptions', updateNameField: true, updatePhoneField: true },
+  { name: 'transactions', updateNameField: true },
+  { name: 'clinical_treatment_logs', updateNameField: true, updatePhoneField: true },
+  { name: 'treatment_log_attachments' },
+  { name: 'treatment_fees', updateNameField: true },
+  { name: 'invoices', updateNameField: true },
+  { name: 'payments', updateNameField: true },
+  { name: 'patient_doctor_assignments', updateNameField: true },
+  { name: 'doctor_referrals', updateNameField: true },
+];
+
+export async function mergeDuplicatePatientsTx(params: {
+  actor: UserProfile | null;
+  primaryPatient: Patient;
+  duplicatePatients: Patient[];
+}): Promise<{ mergedCount: number; relinkedDocs: number }> {
+  const { actor, primaryPatient, duplicatePatients } = params;
+  if (!actor || actor.role !== 'admin') {
+    throw new Error('Permission denied: Only Super Admin can merge duplicate patient profiles.');
+  }
+
+  const dups = duplicatePatients.filter((p) => p.id && p.id !== primaryPatient.id);
+  if (dups.length === 0) {
+    return { mergedCount: 0, relinkedDocs: 0 };
+  }
+
+  try {
+    type PendingOp =
+      | { kind: 'update'; col: string; id: string; data: Record<string, any> }
+      | { kind: 'delete'; col: string; id: string };
+    const ops: PendingOp[] = [];
+    let relinkedDocs = 0;
+
+    for (const dup of dups) {
+      for (const colCfg of PATIENT_LINKED_COLLECTIONS) {
+        const snap = await getDocs(
+          query(collection(db, colCfg.name), where('patientId', '==', dup.id))
+        );
+        snap.docs.forEach((docSnap) => {
+          const patch: Record<string, any> = { patientId: primaryPatient.id };
+          if (colCfg.updateNameField) patch.patientName = primaryPatient.name;
+          if (colCfg.updatePhoneField) patch.patientPhone = primaryPatient.phone;
+          ops.push({ kind: 'update', col: colCfg.name, id: docSnap.id, data: patch });
+          relinkedDocs += 1;
+        });
+      }
+      ops.push({ kind: 'delete', col: 'patients', id: dup.id });
+    }
+
+    // Merge clinical/demographic fields safely onto primary patient
+    const mergedHistorySet = new Set<string>(primaryPatient.medicalHistory || []);
+    let mergedAddress = primaryPatient.address || '';
+    let mergedAllergies = primaryPatient.allergies || '';
+    let mergedDentalHistory = primaryPatient.dentalHistory || '';
+    let mergedBloodGroup = primaryPatient.bloodGroup || '';
+
+    dups.forEach((d) => {
+      (d.medicalHistory || []).forEach((h) => {
+        if (h) mergedHistorySet.add(h);
+      });
+      if (!mergedAddress && d.address) mergedAddress = d.address;
+      if (!mergedAllergies && d.allergies) mergedAllergies = d.allergies;
+      if (!mergedDentalHistory && d.dentalHistory) mergedDentalHistory = d.dentalHistory;
+      if (!mergedBloodGroup && d.bloodGroup) mergedBloodGroup = d.bloodGroup;
+    });
+
+    ops.push({
+      kind: 'update',
+      col: 'patients',
+      id: primaryPatient.id,
+      data: {
+        normalizedPhone: normalizePhoneNumber(primaryPatient.phone),
+        medicalHistory: Array.from(mergedHistorySet),
+        address: mergedAddress,
+        allergies: mergedAllergies,
+        dentalHistory: mergedDentalHistory,
+        bloodGroup: mergedBloodGroup,
+      },
+    });
+
+    const chunkSize = 400;
+    for (let i = 0; i < ops.length; i += chunkSize) {
+      const chunk = ops.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      chunk.forEach((op) => {
+        const ref = doc(db, op.col, op.id);
+        if (op.kind === 'update') batch.update(ref, op.data);
+        else batch.delete(ref);
+      });
+      await batch.commit();
+    }
+
+    await logSystemAudit({
+      category: 'SYSTEM',
+      action: 'PATIENTS_MERGED',
+      entityType: 'patients',
+      entityId: primaryPatient.id,
+      actorId: actor.uid,
+      actorName: actor.name,
+      actorRole: actor.role,
+      branchId: primaryPatient.branchId,
+      details: `Super Admin merged ${dups.length} duplicate profile(s) [${dups.map((d) => d.id).join(', ')}] into primary "${primaryPatient.name}" (${primaryPatient.id}, phone: ${primaryPatient.phone}) and relinked ${relinkedDocs} record(s).`,
+    });
+
+    return { mergedCount: dups.length, relinkedDocs };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `patients/${primaryPatient.id}`);
+    throw err;
+  }
 }

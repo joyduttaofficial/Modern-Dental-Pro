@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { hashPassword, verifyPassword } from '../utils/authCrypto';
+import { findPatientByPhone, normalizePhoneNumber } from '../utils/patientProfile';
 import { 
   Language, 
   UserProfile, 
@@ -786,8 +787,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [staffUsers, staffLoaded, currentUser]);
   // Patients Actions
   const addPatient = async (patient: Omit<Patient, 'id' | 'registeredAt'>) => {
+    const normalizedPhone = normalizePhoneNumber(patient.phone);
+    if (normalizedPhone) {
+      const existing = findPatientByPhone(patients, patient.phone);
+      if (existing) {
+        const err = new Error(
+          language === 'bn'
+            ? `এই মোবাইল নম্বর (${existing.phone}) দিয়ে ইতিমধ্যেই "${existing.name}"-এর প্রোফাইল তৈরি আছে। নতুন প্রোফাইল তৈরি না করে বিদ্যমান প্রোফাইলটি ব্যবহার করুন।`
+            : `A unified profile for "${existing.name}" already exists with phone ${existing.phone}. Open the existing profile instead of creating a duplicate.`
+        ) as Error & { code?: string; existingPatientId?: string };
+        err.code = 'EXISTING_PATIENT_PHONE';
+        err.existingPatientId = existing.id;
+        throw err;
+      }
+    }
+
     const docRef = await addDoc(collection(db, 'patients'), {
       ...patient,
+      phone: patient.phone.trim(),
+      normalizedPhone,
       patientCode: patient.patientCode || generateDocCode('PAT'),
       branchId: patient.branchId || activeBranchId || currentUser?.branchId || 'branch_main',
       registeredAt: getTodayLocalDate(),
@@ -799,7 +817,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updatePatient = async (id: string, patient: Partial<Patient>) => {
     const docRef = doc(db, 'patients', id);
-    await updateDoc(docRef, patient);
+    const payload: Partial<Patient> = { ...patient };
+    if (typeof patient.phone === 'string') {
+      const trimmed = patient.phone.trim();
+      const duplicate = findPatientByPhone(patients, trimmed, id);
+      if (duplicate) {
+        const err = new Error(
+          language === 'bn'
+            ? `এই মোবাইল নম্বর (${duplicate.phone}) ইতিমধ্যেই "${duplicate.name}"-এর প্রোফাইলে ব্যবহৃত হয়েছে।`
+            : `Phone ${duplicate.phone} is already linked to "${duplicate.name}".`
+        ) as Error & { code?: string; existingPatientId?: string };
+        err.code = 'EXISTING_PATIENT_PHONE';
+        err.existingPatientId = duplicate.id;
+        throw err;
+      }
+      payload.phone = trimmed;
+      payload.normalizedPhone = normalizePhoneNumber(trimmed);
+    }
+    await updateDoc(docRef, payload);
   };
 
   const deletePatient = async (id: string) => {

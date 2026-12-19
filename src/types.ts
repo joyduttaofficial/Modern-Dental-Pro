@@ -66,6 +66,7 @@ export interface Patient {
   age: number;
   gender: string;
   phone: string;
+  normalizedPhone?: string;
   address?: string;
   medicalHistory: string[];
   allergies?: string;
@@ -163,6 +164,7 @@ export interface Prescription {
   id: string;
   patientId: string;
   patientName: string;
+  patientPhone?: string;
   patientAge: number;
   patientGender: string;
   date: string;
@@ -176,6 +178,9 @@ export interface Prescription {
   branchId?: string;
   currentTreatment?: string;
   futurePlan?: string;
+  nextAppointmentDate?: string;
+  nextAppointmentTime?: string;
+  nextAppointmentId?: string;
 }
 
 export interface PresetMedicine {

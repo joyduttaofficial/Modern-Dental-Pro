@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { Prescription, Patient, Medicine } from '../types';
-import { FileText, Plus, Trash2, Printer, Search, Eye, ArrowLeft, HeartPulse, CheckSquare, AlertCircle, CheckCircle2, Stethoscope } from 'lucide-react';
+import { FileText, Plus, Trash2, Printer, Search, Eye, ArrowLeft, HeartPulse, CheckSquare, AlertCircle, CheckCircle2, Stethoscope, CalendarDays, Clock, Phone } from 'lucide-react';
 import { ConfirmDialog } from './ModalPortal';
 import { getEffectivePermissions } from '../utils/clinicalBilling';
 import {
@@ -10,6 +10,8 @@ import {
   getPrescriptionThemePalette,
   resolveDoctorPrescriptionConfig,
 } from '../utils/prescriptionConfig';
+import { ALL_CHAMBER_TIMES, formatTime12h } from './AppointmentSlotPicker';
+import { doesRecordMatchPatient, normalizePhoneNumber } from '../utils/patientProfile';
 
 export interface PrescriptionsProps {
   selectedPatientId?: string | null;
@@ -26,10 +28,13 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
     prescriptions, 
     patients,
     doctors,
+    appointments,
     activeBranchId,
     addPrescription, 
     updatePrescription,
-    deletePrescription, 
+    deletePrescription,
+    addAppointment,
+    updateAppointment,
     language, 
     t,
     currentUser,
@@ -69,6 +74,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
   const [notes, setNotes] = useState('');
   const [currentTreatment, setCurrentTreatment] = useState('');
   const [futurePlan, setFuturePlan] = useState('');
+  const [nextAppointmentDate, setNextAppointmentDate] = useState('');
+  const [nextAppointmentTime, setNextAppointmentTime] = useState('10:00');
+  const [autoBookNextAppointment, setAutoBookNextAppointment] = useState(true);
+  const [editingNextAppointmentId, setEditingNextAppointmentId] = useState('');
   const [editingPrescriptionId, setEditingPrescriptionId] = useState<string | null>(null);
 
   // Medicines items list
@@ -82,6 +91,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
   const [medError, setMedError] = useState('');
   const [rxFeedback, setRxFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [patientPickerQuery, setPatientPickerQuery] = useState('');
+  const [patientPickerOpen, setPatientPickerOpen] = useState(false);
+  const [medPickerQuery, setMedPickerQuery] = useState('');
+  const [medPickerOpen, setMedPickerOpen] = useState(false);
 
   const printAreaRef = useRef<HTMLDivElement>(null);
   const canManage = effPerms.canManagePrescriptions;
@@ -141,6 +154,7 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
     if (preset) {
       const parsed = JSON.parse(preset);
       setPatientId(parsed.id);
+      setPatientPickerQuery(parsed.name ? `${parsed.name}${parsed.phone ? ` (${parsed.phone})` : ''}` : '');
       setActiveView('create');
       localStorage.removeItem('preset_prescription_patient');
     }
@@ -154,14 +168,21 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
     }
   }, []);
 
-  // Filter lists
-  const filtered = prescriptions.filter(rx => {
-    const term = searchTerm.toLowerCase();
-    return (
-      rx.patientName.toLowerCase().includes(term) ||
-      (rx.diagnosis && rx.diagnosis.toLowerCase().includes(term))
-    );
-  });
+  // Filter lists (supports patient name, phone with normalized digits, doctor, diagnosis)
+  const filtered = prescriptions
+    .filter(rx => {
+      const term = searchTerm.toLowerCase();
+      const normTerm = normalizePhoneNumber(searchTerm);
+      const rxPhone = rx.patientPhone || patients.find(p => p.id === rx.patientId)?.phone || '';
+      const normRxPhone = normalizePhoneNumber(rxPhone);
+      return (
+        rx.patientName.toLowerCase().includes(term) ||
+        (rx.diagnosis && rx.diagnosis.toLowerCase().includes(term)) ||
+        (rx.doctorName && rx.doctorName.toLowerCase().includes(term)) ||
+        Boolean(normTerm && normRxPhone.includes(normTerm))
+      );
+    })
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   const handleAddMedicineItem = () => {
     setMedError('');
@@ -179,6 +200,7 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
     setMedicinesList([...medicinesList, newItem]);
     // Reset individual medicine entries
     setMedName('');
+    setMedPickerQuery('');
     setMedDosage('1+0+1');
     setMedDuration('5 days');
     setMedInstructions('After meal');
@@ -217,12 +239,61 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
         : chosenDoc?.primaryBranchId || currentUser?.branchId || 'branch_main';
 
     try {
+      const resolvedDoctorId = chosenDoc?.id || currentUser?.linkedDoctorId || currentUser?.uid || '';
+      const cleanNextDate = nextAppointmentDate.trim();
+      const cleanNextTime = cleanNextDate ? (nextAppointmentTime || '10:00') : '';
+      let linkedAppointmentId = editingNextAppointmentId || '';
+
+      if (cleanNextDate && autoBookNextAppointment) {
+        const appointmentPurpose = diagnosis.trim()
+          ? (language === 'bn' ? `ফলো-আপ: ${diagnosis.trim()}` : `Follow-up: ${diagnosis.trim()}`)
+          : (language === 'bn' ? 'প্রেসক্রিপশন ফলো-আপ ভিজিট' : 'Prescription Follow-up');
+
+        const existingLinkedApp = linkedAppointmentId
+          ? appointments.find((a) => a.id === linkedAppointmentId)
+          : undefined;
+
+        if (existingLinkedApp) {
+          await updateAppointment(existingLinkedApp.id, {
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.name,
+            patientPhone: selectedPatient.phone,
+            doctorId: resolvedDoctorId,
+            doctorName: resolvedDocConfig.displayName,
+            branchId: resolvedBranchId,
+            date: cleanNextDate,
+            time: cleanNextTime,
+            purpose: appointmentPurpose,
+            notes: futurePlan || notes || ''
+          });
+          linkedAppointmentId = existingLinkedApp.id;
+        } else {
+          linkedAppointmentId = await addAppointment({
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.name,
+            patientPhone: selectedPatient.phone,
+            doctorId: resolvedDoctorId,
+            doctorName: resolvedDocConfig.displayName,
+            branchId: resolvedBranchId,
+            date: cleanNextDate,
+            time: cleanNextTime,
+            purpose: appointmentPurpose,
+            status: 'Scheduled',
+            bookingSource: 'Doctor Follow-up',
+            bookedById: currentUser?.uid || '',
+            bookedByName: currentUser?.name || resolvedDocConfig.displayName,
+            notes: futurePlan || notes || ''
+          });
+        }
+      }
+
       const rxData = {
         patientId,
         patientName: selectedPatient.name,
+        patientPhone: selectedPatient.phone,
         patientAge: selectedPatient.age,
         patientGender: selectedPatient.gender,
-        doctorId: chosenDoc?.id || currentUser?.linkedDoctorId || currentUser?.uid || '',
+        doctorId: resolvedDoctorId,
         doctorName: resolvedDocConfig.displayName,
         branchId: resolvedBranchId,
         symptoms,
@@ -231,25 +302,44 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
         advices,
         notes,
         currentTreatment,
-        futurePlan
+        futurePlan,
+        nextAppointmentDate: cleanNextDate,
+        nextAppointmentTime: cleanNextTime,
+        nextAppointmentId: linkedAppointmentId
       };
 
       if (editingPrescriptionId) {
         await updatePrescription(editingPrescriptionId, rxData);
-        showRxFeedback('success', language === 'bn' ? 'প্রেসক্রিপশন আপডেট করা হয়েছে!' : 'Prescription updated successfully!');
+        showRxFeedback(
+          'success',
+          cleanNextDate && autoBookNextAppointment
+            ? (language === 'bn' ? 'প্রেসক্রিপশন ও পরবর্তী অ্যাপয়েন্টমেন্ট আপডেট হয়েছে!' : 'Prescription & follow-up appointment updated!')
+            : (language === 'bn' ? 'প্রেসক্রিপশন আপডেট করা হয়েছে!' : 'Prescription updated successfully!')
+        );
       } else {
         await addPrescription(rxData);
-        showRxFeedback('success', language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ করা হয়েছে!' : 'Prescription saved successfully!');
+        showRxFeedback(
+          'success',
+          cleanNextDate && autoBookNextAppointment
+            ? (language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ ও পরবর্তী অ্যাপয়েন্টমেন্ট বুক হয়েছে!' : 'Prescription saved & follow-up appointment booked!')
+            : (language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ করা হয়েছে!' : 'Prescription saved successfully!')
+        );
       }
       
       // Reset forms
       setPatientId('');
+      setPatientPickerQuery('');
+      setMedPickerQuery('');
       setSymptoms('');
       setDiagnosis('');
       setAdvices('');
       setNotes('');
       setCurrentTreatment('');
       setFuturePlan('');
+      setNextAppointmentDate('');
+      setNextAppointmentTime('10:00');
+      setAutoBookNextAppointment(true);
+      setEditingNextAppointmentId('');
       setMedicinesList([]);
       setEditingPrescriptionId(null);
       setActiveView('list');
@@ -324,6 +414,8 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
               onClick={() => {
                 setEditingPrescriptionId(null);
                 setPatientId('');
+                setPatientPickerQuery('');
+                setMedPickerQuery('');
                 setDoctorId(myDoctor?.id || doctors[0]?.id || '');
                 setSymptoms('');
                 setDiagnosis('');
@@ -331,6 +423,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                 setNotes('');
                 setCurrentTreatment('');
                 setFuturePlan('');
+                setNextAppointmentDate('');
+                setNextAppointmentTime('10:00');
+                setAutoBookNextAppointment(true);
+                setEditingNextAppointmentId('');
                 setMedicinesList([]);
                 setActiveView('create');
               }}
@@ -383,12 +479,25 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                       )}
                     </div>
                     <h3 className="font-bold text-slate-800 text-sm mt-3">{rx.patientName}</h3>
-                    <p className="text-[10px] text-slate-450 mt-0.5 font-semibold">{language === 'bn' ? `${rx.patientAge} বছর` : `${rx.patientAge} yrs`} • {rx.patientGender}</p>
+                    <p className="text-[10px] text-slate-450 mt-0.5 font-semibold tabular-nums">
+                      {language === 'bn' ? `${rx.patientAge} বছর` : `${rx.patientAge} yrs`} • {rx.patientGender}
+                      {(rx.patientPhone || patients.find(p => p.id === rx.patientId)?.phone) ? ` • ${rx.patientPhone || patients.find(p => p.id === rx.patientId)?.phone}` : ''}
+                    </p>
                     
                     <div className="mt-3 bg-white/30 border border-white/50 rounded-xl p-2.5 text-xs text-slate-605 font-bold">
                       <span className="text-[10px] text-slate-450 uppercase block mb-0.5">{t('diagnosis')}:</span>
                       {rx.diagnosis || (language === 'bn' ? 'সাধারণ ডেন্টাল চেকআপ' : 'General dental checkup')}
                     </div>
+
+                    {rx.nextAppointmentDate && (
+                      <div className="mt-2 bg-teal-50/80 border border-teal-200/70 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-teal-800 flex items-center gap-1.5 tabular-nums">
+                        <CalendarDays className="w-3.5 h-3.5 shrink-0 text-teal-600" />
+                        <span>
+                          {language === 'bn' ? 'পরবর্তী ভিজিট:' : 'Next Visit:'} {rx.nextAppointmentDate}
+                          {rx.nextAppointmentTime ? ` · ${formatTime12h(rx.nextAppointmentTime)}` : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex justify-between items-center mt-4 pt-3 border-t border-white/25">
@@ -411,6 +520,9 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                             const matchedDoc = findDoctorForPrescription(rx, doctors);
                             setEditingPrescriptionId(rx.id);
                             setPatientId(rx.patientId || '');
+                            const rxPatPhone = rx.patientPhone || patients.find((p) => p.id === rx.patientId)?.phone || '';
+                            setPatientPickerQuery(rx.patientName ? `${rx.patientName}${rxPatPhone ? ` (${rxPatPhone})` : ''}` : '');
+                            setMedPickerQuery('');
                             setDoctorId(matchedDoc?.id || rx.doctorId || myDoctor?.id || '');
                             setSymptoms(rx.symptoms || '');
                             setDiagnosis(rx.diagnosis || '');
@@ -418,6 +530,10 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                             setNotes(rx.notes || '');
                             setCurrentTreatment(rx.currentTreatment || '');
                             setFuturePlan(rx.futurePlan || '');
+                            setNextAppointmentDate(rx.nextAppointmentDate || '');
+                            setNextAppointmentTime(rx.nextAppointmentTime || '10:00');
+                            setAutoBookNextAppointment(true);
+                            setEditingNextAppointmentId(rx.nextAppointmentId || '');
                             setMedicinesList(rx.medicines || []);
                             setActiveView('create');
                           }}
@@ -501,22 +617,119 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
 
             {/* Top row - Patient Selection */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div>
-                <label htmlFor="rx-form-patient" className="block text-xs font-semibold text-slate-500 mb-1">{t('selectPatient')} *</label>
-                <select
-                  id="rx-form-patient"
-                  required
-                  value={patientId}
-                  onChange={(e) => setPatientId(e.target.value)}
-                  className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none bg-white transition"
-                >
-                  <option value="">{language === 'bn' ? '-- বেছে নিন --' : '-- Select Patient --'}</option>
-                  {patients.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.phone})
-                    </option>
-                  ))}
-                </select>
+              <div className="relative">
+                <label htmlFor="rx-patient-search" className="block text-xs font-semibold text-slate-500 mb-1">{t('selectPatient')} *</label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    id="rx-patient-search"
+                    type="text"
+                    value={patientPickerQuery}
+                    onFocus={() => setPatientPickerOpen(true)}
+                    onBlur={() => setTimeout(() => setPatientPickerOpen(false), 180)}
+                    onChange={(e) => {
+                      setPatientPickerQuery(e.target.value);
+                      setPatientPickerOpen(true);
+                    }}
+                    placeholder={
+                      language === 'bn'
+                        ? 'নাম বা মোবাইল নম্বর দিয়ে খুঁজুন...'
+                        : 'Search by name, phone, or ID...'
+                    }
+                    className="w-full border border-slate-205 rounded-xl pl-8 pr-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none bg-white transition"
+                  />
+                </div>
+                {patientPickerOpen && (() => {
+                  const q = patientPickerQuery.toLowerCase().trim();
+                  const normQ = normalizePhoneNumber(patientPickerQuery);
+                  const matches = patients
+                    .filter((p) => {
+                      if (!q) return true;
+                      const pNorm = p.normalizedPhone || normalizePhoneNumber(p.phone);
+                      return (
+                        p.name.toLowerCase().includes(q) ||
+                        p.phone.includes(q) ||
+                        Boolean(normQ && pNorm.includes(normQ)) ||
+                        Boolean(p.patientCode && p.patientCode.toLowerCase().includes(q))
+                      );
+                    })
+                    .slice(0, 10);
+                  return (
+                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
+                      {matches.length === 0 ? (
+                        <p className="p-3 text-[11px] text-slate-400 text-center">
+                          {language === 'bn' ? 'কোনো রোগী পাওয়া যায়নি' : 'No matching patients'}
+                        </p>
+                      ) : (
+                        matches.map((p) => {
+                          const rxCount = prescriptions.filter((r) => doesRecordMatchPatient(p, r)).length;
+                          const isSelected = p.id === patientId;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setPatientId(p.id);
+                                setPatientPickerQuery(`${p.name} (${p.phone})`);
+                                setPatientPickerOpen(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 hover:bg-blue-50 transition cursor-pointer flex items-center justify-between gap-2 ${
+                                isSelected ? 'bg-blue-50/70' : ''
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-800 truncate">{p.name}</p>
+                                <p className="text-[10px] text-slate-500 tabular-nums">{p.phone} · {p.age} yrs</p>
+                              </div>
+                              <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded shrink-0 tabular-nums">
+                                {rxCount} Rx
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  );
+                })()}
+                {(() => {
+                  const selP = patients.find(p => p.id === patientId);
+                  if (!selP) return null;
+                  const rxCount = prescriptions.filter(r => doesRecordMatchPatient(selP, r)).length;
+                  return (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-bold text-slate-600 bg-blue-50/70 border border-blue-100 rounded-lg px-2.5 py-1.5">
+                      <span className="flex items-center gap-1 truncate tabular-nums">
+                        <Phone className="w-3 h-3 text-blue-600 shrink-0" />
+                        <span className="truncate">{selP.name} · {selP.phone}</span>
+                        <span>• {rxCount} {language === 'bn' ? 'টি পূর্বের প্রেসক্রিপশন' : 'past Rx'}</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {setSelectedPatientId && setActiveTab && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPatientId(selP.id);
+                              setActiveTab('patients');
+                            }}
+                            className="text-blue-700 hover:underline whitespace-nowrap cursor-pointer"
+                          >
+                            {language === 'bn' ? 'প্রোফাইল' : 'Profile'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPatientId('');
+                            setPatientPickerQuery('');
+                          }}
+                          className="text-rose-600 hover:underline cursor-pointer"
+                        >
+                          {language === 'bn' ? 'বদল' : 'Change'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>
@@ -586,30 +799,80 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                   {language === 'bn' ? 'ওষুধ বা ডেন্টাল জেল যোগ করুন' : 'Ophthalmic/Dental Rx builder'}
                 </h3>
 
-                {/* Preset Selector Dropdown */}
-                <div>
-                  <label className="block text-[10px] text-indigo-900 font-bold uppercase tracking-wider mb-1">
-                    {language === 'bn' ? 'সংরক্ষিত ওষুধের প্রিসেট চয়ন' : 'Quick select from preset Rx catalog'}
+                {/* Searchable Preset Catalog Picker */}
+                <div className="relative">
+                  <label htmlFor="rx-med-preset-search" className="block text-[10px] text-indigo-900 font-bold uppercase tracking-wider mb-1">
+                    {language === 'bn' ? 'ওষুধের তালিকা থেকে সার্চ করুন' : 'Search Preset Rx Catalog'}
                   </label>
-                  <select
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (!val) return;
-                      const match = medicinesCatalog.find(m => m.name === val);
-                      if (match) {
-                        setMedName(match.name);
-                        setMedDosage(match.dosage);
-                        setMedDuration(match.duration);
-                        setMedInstructions(match.instructions);
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
+                    <input
+                      id="rx-med-preset-search"
+                      type="text"
+                      value={medPickerQuery}
+                      onFocus={() => setMedPickerOpen(true)}
+                      onBlur={() => setTimeout(() => setMedPickerOpen(false), 180)}
+                      onChange={(e) => {
+                        setMedPickerQuery(e.target.value);
+                        setMedPickerOpen(true);
+                      }}
+                      placeholder={
+                        language === 'bn'
+                          ? 'নাম বা ক্যাটাগরি লিখুন (যেমন: Napa, ব্যথানাশক)...'
+                          : 'Search medicine or category...'
                       }
-                    }}
-                    className="w-full border border-slate-205 rounded-xl px-2.5 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-indigo-505"
-                  >
-                    <option value="">{language === 'bn' ? '-- দ্রুত চয়ন করুন --' : '-- Chamber Presets --'}</option>
-                    {medicinesCatalog.map((med, i) => (
-                      <option key={i} value={med.name}>{med.name} / {med.dosage} ({med.category})</option>
-                    ))}
-                  </select>
+                      className="w-full border border-slate-205 rounded-xl pl-8 pr-3 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  {medPickerOpen && (() => {
+                    const q = medPickerQuery.toLowerCase().trim();
+                    const matchedMeds = medicinesCatalog.filter((m) => {
+                      if (!q) return true;
+                      return (
+                        m.name.toLowerCase().includes(q) ||
+                        (m.category || '').toLowerCase().includes(q) ||
+                        (m.dosage || '').toLowerCase().includes(q)
+                      );
+                    });
+                    return (
+                      <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
+                        {matchedMeds.length === 0 ? (
+                          <p className="p-2.5 text-[11px] text-slate-400 text-center">
+                            {language === 'bn'
+                              ? 'তালিকায় নেই — নিচে সরাসরি নাম লিখে যোগ করুন'
+                              : 'No preset match — type custom name below'}
+                          </p>
+                        ) : (
+                          matchedMeds.map((med, i) => (
+                            <button
+                              key={`${med.name}-${i}`}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setMedName(med.name);
+                                setMedDosage(med.dosage);
+                                setMedDuration(med.duration);
+                                setMedInstructions(med.instructions);
+                                setMedPickerQuery(med.name);
+                                setMedPickerOpen(false);
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-indigo-50 transition cursor-pointer flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">{med.name}</p>
+                                <p className="text-[10px] text-slate-500">{med.dosage} · {med.duration}</p>
+                              </div>
+                              {med.category && (
+                                <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded shrink-0">
+                                  {med.category}
+                                </span>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Medicine name */}
@@ -845,12 +1108,88 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                   </div>
                 </div>
 
+                {/* Next Appointment / Follow-up Date Section */}
+                <div className="bg-teal-50/60 border border-teal-200/70 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-extrabold text-teal-900 flex items-center gap-1.5">
+                      <CalendarDays className="w-4 h-4 text-teal-600" />
+                      <span>
+                        {language === 'bn'
+                          ? 'পরবর্তী অ্যাপয়েন্টমেন্ট / ফলো-আপ তারিখ (ঐচ্ছিক)'
+                          : 'Next Appointment / Follow-up Date (Optional)'}
+                      </span>
+                    </h4>
+                    {nextAppointmentDate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNextAppointmentDate('');
+                          setNextAppointmentTime('10:00');
+                        }}
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        {language === 'bn' ? 'তারিখ মুছুন' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="rx-next-app-date" className="block text-[11px] font-semibold text-teal-800 mb-1">
+                        {language === 'bn' ? 'আগামী ভিজিটের তারিখ' : 'Follow-up Date'}
+                      </label>
+                      <input
+                        id="rx-next-app-date"
+                        type="date"
+                        value={nextAppointmentDate}
+                        onChange={(e) => setNextAppointmentDate(e.target.value)}
+                        className="w-full border border-teal-200 bg-white rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="rx-next-app-time" className="block text-[11px] font-semibold text-teal-800 mb-1">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {language === 'bn' ? 'সময় (ঐচ্ছিক)' : 'Preferred Time'}
+                        </span>
+                      </label>
+                      <select
+                        id="rx-next-app-time"
+                        disabled={!nextAppointmentDate}
+                        value={nextAppointmentTime}
+                        onChange={(e) => setNextAppointmentTime(e.target.value)}
+                        className="w-full border border-teal-200 bg-white disabled:bg-slate-100 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none tabular-nums"
+                      >
+                        {ALL_CHAMBER_TIMES.map((slot) => (
+                          <option key={slot} value={slot}>
+                            {formatTime12h(slot)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-semibold text-teal-900 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoBookNextAppointment}
+                      onChange={(e) => setAutoBookNextAppointment(e.target.checked)}
+                      className="w-4 h-4 rounded border-teal-300 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span>
+                      {language === 'bn'
+                        ? 'অ্যাপয়েন্টমেন্ট শিডিউলে স্বয়ংক্রিয়ভাবে বুক করে রাখুন'
+                        : 'Automatically book this follow-up in the Appointment Schedule'}
+                    </span>
+                  </label>
+                </div>
+
                 {/* Submits row */}
                 <div className="flex justify-end pt-4 border-t border-slate-50">
                   <button
                     id="btn-save-rx-db"
                     type="submit"
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-6 rounded-xl transition shadow"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-6 rounded-xl transition shadow cursor-pointer"
                   >
                     {language === 'bn' ? 'প্রেসক্রিপশন সংরক্ষণ করুন' : 'Save Prescription Profile'}
                   </button>
@@ -1110,6 +1449,19 @@ export const Prescriptions: React.FC<PrescriptionsProps> = ({
                           </span>
                         </div>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {selectedPrescription.nextAppointmentDate && (
+                  <div className="mt-6 pt-4 border-t border-slate-100">
+                    <div className={`inline-flex items-center gap-2 ${theme.lightBg} border ${theme.borderLight} rounded-xl px-4 py-2.5 text-xs font-extrabold ${theme.heading} tabular-nums`}>
+                      <CalendarDays className="w-4 h-4 shrink-0" />
+                      <span>
+                        {language === 'bn' ? 'পরবর্তী অ্যাপয়েন্টমেন্ট / ফলো-আপ:' : 'Next Appointment / Follow-up:'}{' '}
+                        {selectedPrescription.nextAppointmentDate}
+                        {selectedPrescription.nextAppointmentTime ? ` · ${formatTime12h(selectedPrescription.nextAppointmentTime)}` : ''}
+                      </span>
                     </div>
                   </div>
                 )}

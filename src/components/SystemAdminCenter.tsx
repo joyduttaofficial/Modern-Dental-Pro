@@ -10,10 +10,15 @@ import {
   CheckCircle2,
   AlertCircle,
   KeyRound,
-  Activity
+  Activity,
+  GitMerge,
+  Phone
 } from 'lucide-react';
+import { findDuplicatePatientGroups } from '../utils/patientProfile';
+import { mergeDuplicatePatientsTx } from '../utils/operationsService';
+import { ConfirmDialog } from './ModalPortal';
 
-type AdminTab = 'roles' | 'logins' | 'audits' | 'health' | 'backup';
+type AdminTab = 'roles' | 'logins' | 'audits' | 'health' | 'backup' | 'duplicates';
 
 export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }> = ({ setActiveTab }) => {
   const {
@@ -22,6 +27,8 @@ export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }>
     doctors,
     patients,
     appointments,
+    treatments,
+    prescriptions,
     clinicalLogs,
     treatmentFees,
     maintenanceTickets,
@@ -30,7 +37,8 @@ export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }>
     systemAuditLogs,
     backupRecords,
     createBackupSnapshot,
-    restoreFromBackupJson
+    restoreFromBackupJson,
+    language
   } = useApp();
 
   const effPerms = getEffectivePermissions(currentUser);
@@ -44,6 +52,18 @@ export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }>
 
   const [restoreJson, setRestoreJson] = useState('');
   const [dryRunResult, setDryRunResult] = useState<{ valid: boolean; totalDocs: number; collectionCounts: Record<string, number> } | null>(null);
+  const [selectedPrimaryByPhone, setSelectedPrimaryByPhone] = useState<Record<string, string>>({});
+  const [mergeConfirmGroup, setMergeConfirmGroup] = useState<{ normalizedPhone: string; primaryId: string } | null>(null);
+
+  const duplicateGroups = useMemo(
+    () => findDuplicatePatientGroups(patients),
+    [patients]
+  );
+
+  const getPatientRecordCount = (patientId: string) =>
+    appointments.filter((a) => a.patientId === patientId).length +
+    treatments.filter((t) => t.patientId === patientId).length +
+    prescriptions.filter((r) => r.patientId === patientId).length;
 
   const roleSummary = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -104,7 +124,19 @@ export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }>
               { id: 'logins', label: `Login Activity (${loginActivity.length})`, icon: History },
               { id: 'audits', label: `System Audit Logs (${systemAuditLogs.length})`, icon: ShieldCheck },
               { id: 'health', label: 'Database Health', icon: Activity },
-              { id: 'backup', label: `Backup & Restore (${backupRecords.length})`, icon: Database }
+              { id: 'backup', label: `Backup & Restore (${backupRecords.length})`, icon: Database },
+              ...(isSuperAdmin
+                ? [
+                    {
+                      id: 'duplicates' as const,
+                      label:
+                        language === 'bn'
+                          ? `ডুপ্লিকেট মার্জ (${duplicateGroups.length})`
+                          : `Merge Duplicates (${duplicateGroups.length})`,
+                      icon: GitMerge,
+                    },
+                  ]
+                : [])
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -377,6 +409,175 @@ export const SystemAdminCenter: React.FC<{ setActiveTab?: (t: string) => void }>
           </div>
         </div>
       )}
+
+      {/* TAB 6: SUPER ADMIN DUPLICATE PATIENT MERGE */}
+      {subTab === 'duplicates' && isSuperAdmin && (
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <GitMerge className="w-4 h-4 text-amber-600" />
+                <span>
+                  {language === 'bn'
+                    ? 'একই মোবাইল নম্বরের ডুপ্লিকেট রোগী মার্জ করুন'
+                    : 'Merge Duplicate Patient Profiles by Phone'}
+                </span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {language === 'bn'
+                  ? 'মূল প্রোফাইল নির্বাচন করে মার্জ করলে সব অ্যাপয়েন্টমেন্ট, ট্রিটমেন্ট, প্রেসক্রিপশন ও পেমেন্ট রেকর্ড একটি প্রোফাইলে যুক্ত হয়ে যাবে।'
+                  : 'Select the primary profile to keep. All appointments, treatments, prescriptions, invoices, and payments from duplicates will be relinked safely.'}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-slate-600 tabular-nums">
+              {duplicateGroups.length} {language === 'bn' ? 'টি ডুপ্লিকেট গ্রুপ' : 'group(s) found'}
+            </span>
+          </div>
+
+          {duplicateGroups.length === 0 ? (
+            <div className="p-8 rounded-2xl border border-emerald-200 bg-emerald-50/50 text-center text-xs font-bold text-emerald-800 flex flex-col items-center gap-2">
+              <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+              <span>
+                {language === 'bn'
+                  ? 'দারুণ! একই মোবাইল নম্বরের কোনো ডুপ্লিকেট রোগীর প্রোফাইল পাওয়া যায়নি।'
+                  : 'No duplicate patient profiles found. Every phone number maps to one unified profile.'}
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {duplicateGroups.map((group) => {
+                const chosenPrimaryId = selectedPrimaryByPhone[group.normalizedPhone] || group.patients[0].id;
+                const primaryObj = group.patients.find((p) => p.id === chosenPrimaryId) || group.patients[0];
+                return (
+                  <div
+                    key={group.normalizedPhone}
+                    className="rounded-2xl border border-amber-200 bg-amber-50/30 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                        <Phone className="w-4 h-4 text-amber-600" />
+                        <span className="font-mono tabular-nums">{group.normalizedPhone}</span>
+                        <span className="text-amber-800">
+                          · {group.patients.length} {language === 'bn' ? 'টি প্রোফাইল' : 'profiles'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setMergeConfirmGroup({
+                            normalizedPhone: group.normalizedPhone,
+                            primaryId: primaryObj.id,
+                          })
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <GitMerge className="w-3.5 h-3.5" />
+                        <span>
+                          {language === 'bn'
+                            ? `"${primaryObj.name}"-এ মার্জ করুন`
+                            : `Merge into "${primaryObj.name}"`}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {group.patients.map((pat) => {
+                        const isPrimary = pat.id === primaryObj.id;
+                        const recCount = getPatientRecordCount(pat.id);
+                        return (
+                          <label
+                            key={pat.id}
+                            className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 text-xs transition ${
+                              isPrimary
+                                ? 'bg-white border-blue-500 ring-1 ring-blue-200'
+                                : 'bg-white/70 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`primary-${group.normalizedPhone}`}
+                              checked={isPrimary}
+                              onChange={() =>
+                                setSelectedPrimaryByPhone((prev) => ({
+                                  ...prev,
+                                  [group.normalizedPhone]: pat.id,
+                                }))
+                              }
+                              className="mt-0.5 accent-blue-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-extrabold text-slate-800 truncate">{pat.name}</span>
+                                <span className={`text-[10px] font-bold shrink-0 ${isPrimary ? 'text-blue-700' : 'text-slate-400'}`}>
+                                  {isPrimary
+                                    ? (language === 'bn' ? 'মূল প্রোফাইল' : 'Primary')
+                                    : (language === 'bn' ? 'মার্জ হবে' : 'Will Merge')}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                {pat.patientCode || pat.id.slice(0, 6).toUpperCase()} · {pat.phone} · {pat.age} yrs
+                              </p>
+                              <p className="text-[11px] font-semibold text-slate-600 mt-0.5 tabular-nums">
+                                {recCount} {language === 'bn' ? 'টি রেকর্ড যুক্ত' : 'linked record(s)'} · {pat.registeredAt}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={Boolean(mergeConfirmGroup)}
+        title={language === 'bn' ? 'ডুপ্লিকেট প্রোফাইল মার্জ নিশ্চিত করুন' : 'Confirm Duplicate Patient Merge'}
+        message={
+          mergeConfirmGroup
+            ? (language === 'bn'
+                ? 'এই নম্বরের সব ডুপ্লিকেট প্রোফাইলের ট্রিটমেন্ট, অ্যাপয়েন্টমেন্ট, প্রেসক্রিপশন ও পেমেন্ট রেকর্ড নির্বাচিত মূল প্রোফাইলে স্থানান্তর করে ডুপ্লিকেট প্রোফাইলগুলো মুছে ফেলা হবে। এটি অপরিবর্তনীয়।'
+                : 'All treatments, appointments, prescriptions, invoices, and payments from the duplicate profiles will be permanently relinked to the selected primary profile, and the duplicate patient docs will be deleted.')
+            : ''
+        }
+        confirmLabel={language === 'bn' ? 'মার্জ করুন' : 'Merge Now'}
+        cancelLabel={language === 'bn' ? 'বাতিল' : 'Cancel'}
+        onCancel={() => setMergeConfirmGroup(null)}
+        onConfirm={async () => {
+          if (!mergeConfirmGroup) return;
+          const group = duplicateGroups.find((g) => g.normalizedPhone === mergeConfirmGroup.normalizedPhone);
+          setMergeConfirmGroup(null);
+          if (!group) return;
+          const primaryPatient = group.patients.find((p) => p.id === mergeConfirmGroup.primaryId) || group.patients[0];
+          const duplicatePatients = group.patients.filter((p) => p.id !== primaryPatient.id);
+          setBusy(true);
+          try {
+            const res = await mergeDuplicatePatientsTx({
+              actor: currentUser,
+              primaryPatient,
+              duplicatePatients,
+            });
+            setNotice({
+              type: 'success',
+              msg:
+                language === 'bn'
+                  ? `সফলভাবে ${res.mergedCount}টি ডুপ্লিকেট প্রোফাইল মার্জ করা হয়েছে এবং ${res.relinkedDocs}টি রেকর্ড "${primaryPatient.name}"-এ যুক্ত হয়েছে।`
+                  : `Merged ${res.mergedCount} duplicate profile(s) into "${primaryPatient.name}" and relinked ${res.relinkedDocs} record(s).`,
+            });
+          } catch (err: any) {
+            setNotice({
+              type: 'error',
+              msg: err?.message || 'Failed to merge duplicate patient profiles.',
+            });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -40,6 +40,14 @@ import {
   isTreatmentStatusCompleted,
   recordTreatmentWithPayment,
 } from '../utils/treatmentPaymentSync';
+import {
+  computeDoctorVisitSummary,
+  doesRecordMatchPatient,
+  findPatientByPhone,
+  getNextFollowUpForPatient,
+  normalizePhoneNumber,
+} from '../utils/patientProfile';
+import { formatTime12h } from './AppointmentSlotPicker';
 
 interface PatientsProps {
   selectedPatientId?: string;
@@ -136,6 +144,7 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
   const [dueReceiveAmount, setDueReceiveAmount] = useState('');
   const [duePaymentMethod, setDuePaymentMethod] = useState<string>('Cash');
   const [dueTargetTreatmentId, setDueTargetTreatmentId] = useState<string>('');
+  const [dueSplitMap, setDueSplitMap] = useState<Record<string, string>>({});
   const [dueNote, setDueNote] = useState('');
   const [isSubmittingDue, setIsSubmittingDue] = useState(false);
   const [patientFormError, setPatientFormError] = useState('');
@@ -204,25 +213,58 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
   );
   const canViewClinical = effPerms.canViewConfidentialClinicalNotes;
 
-  // Filter patients
+  // Filter patients (supports name, phone with normalized digits/Bengali digits, patientCode, address)
   const filteredPatients = patients.filter(patient => {
     const term = searchTerm.toLowerCase();
+    const normTerm = normalizePhoneNumber(searchTerm);
+    const patientNormPhone = patient.normalizedPhone || normalizePhoneNumber(patient.phone);
     return (
       patient.name.toLowerCase().includes(term) ||
       patient.phone.includes(term) ||
+      Boolean(normTerm && patientNormPhone.includes(normTerm)) ||
       (patient.patientCode && patient.patientCode.toLowerCase().includes(term)) ||
       (patient.address && patient.address.toLowerCase().includes(term))
     );
   });
 
   const activePatient = patients.find(p => p.id === selectedPatientId);
-  const patientTreatments = treatments
-    .filter(t => t.patientId === selectedPatientId)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const patientPrescriptions = prescriptions.filter(p => p.patientId === selectedPatientId);
-  const patientAppointments = appointments.filter(a => a.patientId === selectedPatientId);
-  const patientClinicalLogs = clinicalLogs.filter(l => l.patientId === selectedPatientId);
-  const patientDocs = treatmentAttachments.filter(a => a.patientId === selectedPatientId);
+  const patientTreatments = activePatient
+    ? treatments
+        .filter(t => t.patientId === activePatient.id)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    : [];
+  const patientPrescriptions = activePatient
+    ? prescriptions
+        .filter(p => doesRecordMatchPatient(activePatient, p))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    : [];
+  const patientAppointments = activePatient
+    ? appointments
+        .filter(a => doesRecordMatchPatient(activePatient, a))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    : [];
+  const patientClinicalLogs = activePatient
+    ? clinicalLogs.filter(l => doesRecordMatchPatient(activePatient, l))
+    : [];
+  const patientDocs = activePatient
+    ? treatmentAttachments.filter(a => a.patientId === activePatient.id)
+    : [];
+
+  // Unified visit summary per doctor & upcoming follow-up date
+  const visitSummary = activePatient
+    ? computeDoctorVisitSummary(
+        activePatient,
+        patientAppointments,
+        patientTreatments,
+        patientClinicalLogs,
+        patientPrescriptions,
+        doctors
+      )
+    : { totalUniqueVisits: 0, totalRecordsCount: 0, doctors: [] };
+  const todayLocalDate = getTodayLocalDate();
+  const nextFollowUp = activePatient
+    ? getNextFollowUpForPatient(patientAppointments, patientPrescriptions, todayLocalDate)
+    : null;
 
   // Unified Patient Billing Totals
   const totalBillCost = fromPaisa(patientTreatments.reduce((sum, t) => sum + toPaisa(t.cost), 0));
@@ -280,6 +322,16 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
       return;
     }
 
+    const existingByPhone = findPatientByPhone(patients, phone);
+    if (existingByPhone) {
+      setPatientFormError(
+        language === 'bn'
+          ? `এই মোবাইল নম্বর (${existingByPhone.phone}) দিয়ে ইতিমধ্যেই "${existingByPhone.name}"-এর প্রোফাইল তৈরি আছে। নতুন প্রোফাইল না খুলে নিচের বাটন থেকে বিদ্যমান প্রোফাইলটি খুলুন।`
+          : `A unified profile for "${existingByPhone.name}" already exists with phone ${existingByPhone.phone}. Open the existing profile instead of creating a duplicate.`
+      );
+      return;
+    }
+
     try {
       const assignedDoc = doctors.find((d) => d.id === primaryDoctorId);
       const patientData = {
@@ -311,9 +363,11 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
       setPrimaryDoctorId('');
       setMedicalConditions([]);
       showFeedback('success', language === 'bn' ? 'নতুন রোগী সফলভাবে নিবন্ধিত হয়েছে!' : 'Patient registered successfully!');
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setPatientFormError(language === 'bn' ? 'রোগী নিবন্ধনে সমস্যা হয়েছে!' : 'Failed to register patient.');
+      setPatientFormError(
+        err?.message || (language === 'bn' ? 'রোগী নিবন্ধনে সমস্যা হয়েছে!' : 'Failed to register patient.')
+      );
     }
   };
 
@@ -403,16 +457,38 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
     }
   };
 
+  const buildFifoSplitMap = (amountNum: number): Record<string, string> => {
+    const unpaid = patientTreatments
+      .map((t) => ({ t, duePaisa: Math.max(0, toPaisa(t.cost) - toPaisa(t.paidAmount)) }))
+      .filter((item) => item.duePaisa > 0)
+      .sort((a, b) => (a.t.date || '').localeCompare(b.t.date || ''));
+    let remaining = Math.max(0, toPaisa(amountNum));
+    const next: Record<string, string> = {};
+    unpaid.forEach((item) => {
+      if (remaining <= 0) {
+        next[item.t.id] = '';
+        return;
+      }
+      const alloc = Math.min(remaining, item.duePaisa);
+      next[item.t.id] = alloc > 0 ? String(fromPaisa(alloc)) : '';
+      remaining -= alloc;
+    });
+    return next;
+  };
+
   const openReceiveDueModal = (targetTreatment?: Treatment) => {
     setDueFormError('');
     setDueNote('');
     setDuePaymentMethod(configuredPaymentMethods[0] || 'Cash');
     if (targetTreatment) {
       setDueTargetTreatmentId(targetTreatment.id);
-      setDueReceiveAmount(String(getTreatmentDue(targetTreatment)));
+      const tDue = getTreatmentDue(targetTreatment);
+      setDueReceiveAmount(String(tDue));
+      setDueSplitMap({});
     } else {
       setDueTargetTreatmentId('');
       setDueReceiveAmount(totalDueAmount > 0 ? String(totalDueAmount) : '');
+      setDueSplitMap(totalDueAmount > 0 ? buildFifoSplitMap(totalDueAmount) : {});
     }
     setIsReceiveDueModalOpen(true);
   };
@@ -426,6 +502,14 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
       return;
     }
 
+    const unpaidList = patientTreatments.filter((t) => getTreatmentDue(t) > 0);
+    const useCustomSplit = !dueTargetTreatmentId && unpaidList.length >= 2 && Object.keys(dueSplitMap).length > 0;
+    const customAllocations = useCustomSplit
+      ? unpaidList
+          .map((t) => ({ treatmentId: t.id, amount: Number(dueSplitMap[t.id] || 0) }))
+          .filter((a) => !Number.isNaN(a.amount) && a.amount > 0)
+      : undefined;
+
     setIsSubmittingDue(true);
     try {
       const result = await collectTreatmentDuePayment({
@@ -438,6 +522,7 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
         paymentMethod: duePaymentMethod,
         note: dueNote,
         targetTreatmentId: dueTargetTreatmentId || undefined,
+        customAllocations,
         branchId: activePatient.branchId || activeBranchId || 'branch_main',
         currentUser,
         language,
@@ -466,6 +551,7 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
       setIsReceiveDueModalOpen(false);
       setDueReceiveAmount('');
       setDueTargetTreatmentId('');
+      setDueSplitMap({});
       setDueNote('');
       showFeedback(
         'success',
@@ -657,12 +743,13 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                     localStorage.setItem('preset_prescription_patient', JSON.stringify({
                       id: activePatient.id,
                       name: activePatient.name,
+                      phone: activePatient.phone,
                       age: activePatient.age,
                       gender: activePatient.gender
                     }));
                     setActiveTab('prescriptions');
                   }}
-                  className="bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-805 text-white font-bold text-xs px-3 py-2 rounded-xl flex items-center space-x-1.5 transition shadow-md shadow-blue-250/20 cursor-pointer"
+                  className="bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-805 text-white font-bold text-xs px-3 py-2 rounded-xl flex items-center space-x-1.5 transition shadow-md shadow-blue-250/20 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <FileText className="w-4 h-4" />
                   <span>{language === 'bn' ? '+ প্রেসক্রিপশন' : '+ Prescription'}</span>
@@ -697,6 +784,11 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                   >
                     <TabIcon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
                     <span>{language === 'bn' ? tabItem.labelBn : tabItem.labelEn}</span>
+                    {tabItem.id === 'prescriptions' && patientPrescriptions.length > 0 && (
+                      <span className="ml-0.5 px-1.5 py-0.5 text-[9px] font-extrabold rounded-full bg-indigo-50 text-indigo-700 tabular-nums">
+                        {patientPrescriptions.length}
+                      </span>
+                    )}
                     {tabItem.id === 'payments' && totalDueAmount > 0 && (
                       <span className="ml-0.5 px-1.5 py-0.5 text-[9px] font-extrabold rounded-full bg-rose-100 text-rose-700 tabular-nums">
                         {formatBDT(totalDueAmount)}
@@ -758,13 +850,13 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-white border border-slate-100 rounded-2xl p-4 space-y-2 text-xs">
                     <h3 className="font-extrabold text-slate-700 uppercase tracking-wider text-[11px]">
-                      {language === 'bn' ? 'রোগীর মৌলিক তথ্য' : 'Patient Demographics'}
+                      {language === 'bn' ? 'রোগীর মৌলিক তথ্য (নম্বর ভিত্তিক প্রোফাইল)' : 'Unified Profile Info'}
                     </h3>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <div><span className="text-slate-400 block">Age / Gender</span><strong>{activePatient.age} yrs · {activePatient.gender}</strong></div>
-                      <div><span className="text-slate-400 block">Blood Group</span><strong>{activePatient.bloodGroup || 'O+'}</strong></div>
-                      <div><span className="text-slate-400 block">Phone</span><strong className="font-mono">{activePatient.phone}</strong></div>
-                      <div><span className="text-slate-400 block">Appointments</span><strong>{patientAppointments.length}</strong></div>
+                    <div className="grid grid-cols-2 gap-2 pt-1 tabular-nums">
+                      <div><span className="text-slate-400 block">{language === 'bn' ? 'বয়স / লিঙ্গ' : 'Age / Gender'}</span><strong>{activePatient.age} yrs · {activePatient.gender}</strong></div>
+                      <div><span className="text-slate-400 block">{language === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}</span><strong>{activePatient.bloodGroup || 'O+'}</strong></div>
+                      <div><span className="text-slate-400 block">{language === 'bn' ? 'মোবাইল নম্বর' : 'Phone'}</span><strong className="font-mono">{activePatient.phone}</strong></div>
+                      <div><span className="text-slate-400 block">{language === 'bn' ? 'মোট ভিজিট / প্রেসক্রিপশন' : 'Visits / Rx'}</span><strong>{visitSummary.totalUniqueVisits} {language === 'bn' ? 'বার' : 'visit(s)'} · {patientPrescriptions.length} Rx</strong></div>
                     </div>
                   </div>
 
@@ -791,13 +883,76 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveTabSection('treatments')}
-                        className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer whitespace-nowrap"
+                        onClick={() => setActiveTabSection('prescriptions')}
+                        className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold cursor-pointer whitespace-nowrap"
                       >
-                        {language === 'bn' ? 'সব ট্রিটমেন্ট দেখুন' : 'All Treatments'}
+                        {language === 'bn' ? `সব প্রেসক্রিপশন (${patientPrescriptions.length})` : `Prescriptions (${patientPrescriptions.length})`}
                       </button>
                     </div>
+                    {nextFollowUp && (
+                      <div className="mt-2 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-teal-700 font-bold">
+                          <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {language === 'bn' ? 'পরবর্তী অ্যাপয়েন্টমেন্ট:' : 'Next Appointment:'}
+                          </span>
+                        </span>
+                        <span className="font-extrabold text-slate-800 tabular-nums">
+                          {nextFollowUp.date}
+                          {nextFollowUp.time ? ` · ${formatTime12h(nextFollowUp.time)}` : ''}
+                        </span>
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                {/* Doctor-Wise Visit Summary Card */}
+                <div className="bg-white border border-slate-100 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <Stethoscope className="w-4 h-4 text-blue-600" />
+                      <span>{language === 'bn' ? 'কোন ডাক্তারকে কতবার দেখিয়েছে (Doctor Visit Summary)' : 'Visits Per Doctor'}</span>
+                    </h3>
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {language === 'bn'
+                        ? `মোট ভিজিট: ${visitSummary.totalUniqueVisits} বার`
+                        : `Total visits: ${visitSummary.totalUniqueVisits}`}
+                    </span>
+                  </div>
+                  {visitSummary.doctors.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">
+                      {language === 'bn'
+                        ? 'এখনো কোনো ভিজিট, অ্যাপয়েন্টমেন্ট বা প্রেসক্রিপশন রেকর্ড নেই।'
+                        : 'No visits, appointments, or prescriptions recorded yet.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {visitSummary.doctors.map((docStat) => (
+                        <div
+                          key={docStat.doctorKey}
+                          className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-extrabold text-slate-800 truncate">
+                              {docStat.doctorName}
+                            </p>
+                            <p className="text-[10px] text-slate-500 font-semibold mt-0.5 tabular-nums">
+                              {docStat.treatmentsCount} {language === 'bn' ? 'ট্রিটমেন্ট' : 'tx'} · {docStat.prescriptionsCount} {language === 'bn' ? 'প্রেসক্রিপশন' : 'Rx'}
+                              {docStat.lastVisitDate ? ` · ${language === 'bn' ? 'শেষ:' : 'Last:'} ${docStat.lastVisitDate}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <span className="text-base font-black text-blue-700 leading-none block">
+                              {docStat.visits}
+                            </span>
+                            <span className="text-[9px] font-bold text-slate-400 uppercase">
+                              {language === 'bn' ? 'বার' : docStat.visits === 1 ? 'visit' : 'visits'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Recent Treatments Preview */}
@@ -1540,34 +1695,87 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
 
             {/* TAB 4: PRESCRIPTIONS LIST */}
             {activeTabSection === 'prescriptions' && (
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-xs font-extrabold text-slate-700 mb-3 uppercase tracking-wider">
-                    📄 {language === 'bn' ? 'প্রদত্ত প্রেসক্রিপশন সমূহ' : 'Issued Prescriptions'}
-                  </h3>
-                  <div className="space-y-2 max-h-[450px] overflow-y-auto">
-                    {patientPrescriptions.length === 0 ? (
-                      <p className="text-slate-400 text-xs italic font-medium py-1">{language === 'bn' ? 'কোনো প্রেসক্রিপশন এখনো তৈরি করেননি' : 'No prescriptions issued for this patient'}</p>
-                    ) : (
-                      patientPrescriptions.map(p => (
-                        <div key={p.id} className="p-3 border border-slate-100 bg-slate-50/50 rounded-xl flex justify-between items-center">
-                          <div>
-                            <h4 className="font-bold text-slate-700 text-xs truncate">Rx: {p.diagnosis || (language === 'bn' ? 'সাধারণ ডেন্টাল চেকআপ' : 'General checkup')}</h4>
-                            <p className="text-[10px] text-slate-400 font-medium">{p.date} • {p.medicines.length} {language === 'bn' ? 'টি ওষুধ' : 'medicine(s)'}</p>
-                          </div>
-                          <button 
-                            onClick={() => {
-                              localStorage.setItem('prescription_view_item', JSON.stringify(p));
-                              setActiveTab('prescriptions');
-                            }}
-                            className="text-xs font-bold text-teal-600 hover:text-teal-700 flex items-center space-x-1 cursor-pointer"
-                          >
-                            <span>{language === 'bn' ? 'প্রেসক্রিপশন ভিউ' : 'View Rx'}</span>
-                          </button>
-                        </div>
-                      ))
-                    )}
+              <div className="space-y-4 animate-fade-in">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-indigo-600" />
+                      <span>
+                        {language === 'bn'
+                          ? `একই প্রোফাইলের সকল প্রেসক্রিপশন (${patientPrescriptions.length})`
+                          : `All Prescriptions in This Profile (${patientPrescriptions.length})`}
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {language === 'bn'
+                        ? `মোবাইল: ${activePatient.phone} — আলাদা প্রোফাইল না খুলে সব প্রেসক্রিপশন এখানে সংরক্ষিত আছে।`
+                        : `Phone: ${activePatient.phone} — All prescriptions are linked under one profile.`}
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.setItem('preset_prescription_patient', JSON.stringify({
+                        id: activePatient.id,
+                        name: activePatient.name,
+                        phone: activePatient.phone,
+                        age: activePatient.age,
+                        gender: activePatient.gender
+                      }));
+                      setActiveTab('prescriptions');
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{language === 'bn' ? 'নতুন প্রেসক্রিপশন' : 'New Prescription'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {patientPrescriptions.length === 0 ? (
+                    <p className="text-slate-400 text-xs italic font-medium py-4 text-center bg-slate-50/50 rounded-2xl border border-slate-100">
+                      {language === 'bn' ? 'এই রোগীর জন্য এখনো কোনো প্রেসক্রিপশন তৈরি হয়নি।' : 'No prescriptions issued for this patient yet.'}
+                    </p>
+                  ) : (
+                    patientPrescriptions.map(p => (
+                      <div key={p.id} className="p-3.5 border border-slate-200/70 bg-white rounded-2xl flex flex-wrap justify-between items-center gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="font-bold text-slate-800 text-xs truncate">
+                              Rx: {p.diagnosis || (language === 'bn' ? 'সাধারণ ডেন্টাল চেকআপ' : 'General checkup')}
+                            </h4>
+                            {p.doctorName && (
+                              <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md">
+                                {p.doctorName}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 font-medium mt-1 tabular-nums">
+                            {p.date} • {p.medicines.length} {language === 'bn' ? 'টি ওষুধ' : 'medicine(s)'}
+                            {p.currentTreatment ? ` • ${p.currentTreatment}` : ''}
+                          </p>
+                          {p.nextAppointmentDate && (
+                            <p className="text-[11px] font-bold text-teal-700 mt-1 flex items-center gap-1 tabular-nums">
+                              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {language === 'bn' ? 'পরবর্তী ভিজিট:' : 'Next Visit:'} {p.nextAppointmentDate}
+                                {p.nextAppointmentTime ? ` · ${formatTime12h(p.nextAppointmentTime)}` : ''}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                        <button 
+                          onClick={() => {
+                            localStorage.setItem('prescription_view_item', JSON.stringify(p));
+                            setActiveTab('prescriptions');
+                          }}
+                          className="text-xs font-bold text-teal-700 hover:text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-3 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <span>{language === 'bn' ? 'ভিউ / প্রিন্ট' : 'View Rx'}</span>
+                        </button>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -1982,10 +2190,38 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                         type="tel"
                         required
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          if (patientFormError) setPatientFormError('');
+                        }}
                         placeholder="01XXXXXXXXX"
                         className="w-full border border-slate-205 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 outline-none transition"
                       />
+                      {(() => {
+                        const existingMatch = findPatientByPhone(patients, phone);
+                        if (!existingMatch) return null;
+                        return (
+                          <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold text-amber-900 truncate">
+                              {language === 'bn'
+                                ? `ইতিমধ্যে আছে: ${existingMatch.name}`
+                                : `Already exists: ${existingMatch.name}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsAddModalOpen(false);
+                                setPatientFormError('');
+                                setPhone('');
+                                setSelectedPatientId(existingMatch.id);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              {language === 'bn' ? 'প্রোফাইল খুলুন' : 'Open Profile'}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>
@@ -2452,14 +2688,16 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                         if (tid) {
                           const target = patientTreatments.find((t) => t.id === tid);
                           if (target) setDueReceiveAmount(String(getTreatmentDue(target)));
+                          setDueSplitMap({});
                         } else {
                           setDueReceiveAmount(String(totalDueAmount));
+                          setDueSplitMap(buildFifoSplitMap(totalDueAmount));
                         }
                       }}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold"
                     >
                       <option value="">
-                        {language === 'bn' ? 'সব বকেয়া (পুরাতন থেকে নতুন অটো সমন্বয়)' : 'All Unpaid Treatments (Oldest First)'}
+                        {language === 'bn' ? 'সব বকেয়া (এক পেমেন্টে ভাগ করে সমন্বয়)' : 'Split Across Unpaid Treatments'}
                       </option>
                       {patientTreatments
                         .filter((t) => getTreatmentDue(t) > 0)
@@ -2479,7 +2717,13 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                         type="number"
                         min={1}
                         value={dueReceiveAmount}
-                        onChange={(e) => setDueReceiveAmount(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDueReceiveAmount(val);
+                          if (!dueTargetTreatmentId) {
+                            setDueSplitMap(buildFifoSplitMap(Number(val) || 0));
+                          }
+                        }}
                         max={totalDueAmount}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition tabular-nums"
                         placeholder={language === 'bn' ? 'টাকার পরিমাণ' : 'Enter amount'}
@@ -2500,7 +2744,7 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -2509,13 +2753,76 @@ export const Patients: React.FC<PatientsProps> = ({ selectedPatientId, setSelect
                           if (t) setDueReceiveAmount(String(getTreatmentDue(t)));
                         } else {
                           setDueReceiveAmount(totalDueAmount.toString());
+                          setDueSplitMap(buildFifoSplitMap(totalDueAmount));
                         }
                       }}
                       className="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold transition cursor-pointer"
                     >
                       {language === 'bn' ? 'সম্পূর্ণ বকেয়া পরিশোধ' : 'Pay Full Due'}
                     </button>
+                    {!dueTargetTreatmentId && patientTreatments.filter((t) => getTreatmentDue(t) > 0).length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setDueSplitMap(buildFifoSplitMap(Number(dueReceiveAmount) || 0))}
+                        className="text-[10px] bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-lg font-bold transition cursor-pointer"
+                      >
+                        {language === 'bn' ? 'অটো ভাগ (পুরাতন আগে)' : 'Auto Split (Oldest First)'}
+                      </button>
+                    )}
                   </div>
+
+                  {/* Interactive Multi-Treatment Split Breakdown */}
+                  {!dueTargetTreatmentId && (() => {
+                    const unpaidRows = patientTreatments
+                      .filter((t) => getTreatmentDue(t) > 0)
+                      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+                    if (unpaidRows.length < 2) return null;
+                    return (
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                          <span>{language === 'bn' ? 'কোন ট্রিটমেন্টে কত টাকা জমা হবে' : 'Split Across Unpaid Treatments'}</span>
+                          <span className="tabular-nums text-emerald-700">
+                            {formatBDT(Number(dueReceiveAmount) || 0)}
+                          </span>
+                        </div>
+                        <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+                          {unpaidRows.map((tr) => {
+                            const maxDue = getTreatmentDue(tr);
+                            return (
+                              <div key={tr.id} className="bg-white border border-slate-200/80 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-bold text-slate-800 truncate">{tr.treatmentName}</p>
+                                  <p className="text-[10px] text-slate-500 tabular-nums">
+                                    {tr.date} · {language === 'bn' ? 'বকেয়া' : 'Due'} {formatBDT(maxDue)}
+                                  </p>
+                                </div>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={maxDue}
+                                  step="any"
+                                  value={dueSplitMap[tr.id] ?? ''}
+                                  onChange={(e) => {
+                                    const rawVal = e.target.value;
+                                    const clamped = rawVal === '' ? '' : String(Math.min(maxDue, Math.max(0, Number(rawVal) || 0)));
+                                    const nextMap = { ...dueSplitMap, [tr.id]: clamped };
+                                    setDueSplitMap(nextMap);
+                                    const sumPaisa = unpaidRows.reduce(
+                                      (acc, row) => acc + Math.max(0, toPaisa(nextMap[row.id] || 0)),
+                                      0
+                                    );
+                                    setDueReceiveAmount(sumPaisa > 0 ? String(fromPaisa(sumPaisa)) : '');
+                                  }}
+                                  placeholder="0"
+                                  className="w-24 border border-slate-200 rounded-lg px-2 py-1 text-right text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div>
                     <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block mb-1">{language === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (Optional)'}</label>

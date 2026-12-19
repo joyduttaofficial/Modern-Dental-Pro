@@ -30,7 +30,11 @@ import {
   ChevronRight,
   AlertCircle,
   UserX,
-  RotateCcw
+  RotateCcw,
+  MessageCircle,
+  MessageSquare,
+  Copy,
+  Phone
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 import {
@@ -45,6 +49,13 @@ import type { Appointment } from '../types';
 import { DoctorWorkspace } from './DoctorWorkspace';
 import { formatBDT, getEffectivePermissions } from '../utils/clinicalBilling';
 import { getUnsyncedLegacyTreatmentPaid } from '../utils/treatmentPaymentSync';
+import {
+  buildFollowUpQueue,
+  buildFollowUpReminderMessage,
+  findPatientByPhone,
+  FollowUpBucket,
+  toWhatsAppPhone,
+} from '../utils/patientProfile';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -103,6 +114,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
   const [appNotes, setAppNotes] = useState('');
   const [appSuccess, setAppSuccess] = useState('');
   const [scheduleNotice, setScheduleNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [followUpFilter, setFollowUpFilter] = useState<'all' | FollowUpBucket>('all');
+  const [copiedFollowUpId, setCopiedFollowUpId] = useState<string | null>(null);
 
   const [selectedPrescPatientId, setSelectedPrescPatientId] = useState('');
   const [dispensedMeds, setDispensedMeds] = useState<{ [key: string]: boolean }>({});
@@ -165,6 +178,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       setQuickError(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
       return;
     }
+    const existingByPhone = findPatientByPhone(patients, quickPhone);
+    if (existingByPhone) {
+      setQuickError(
+        language === 'bn'
+          ? `এই নম্বর (${existingByPhone.phone}) দিয়ে ইতিমধ্যে "${existingByPhone.name}"-এর প্রোফাইল আছে। নিচের বাটন থেকে প্রোফাইলটি খুলুন।`
+          : `Phone ${existingByPhone.phone} is already registered to "${existingByPhone.name}". Open the existing profile below.`
+      );
+      return;
+    }
     try {
       const patientData = {
         name: quickName.trim(),
@@ -193,9 +215,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
         }
         setActiveTab('patients');
       }, 1500);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setQuickError(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
+      setQuickError(
+        err?.message || (language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!')
+      );
     }
   };
 
@@ -301,6 +325,31 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                       onChange={(e) => setQuickPhone(e.target.value)}
                       className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
                     />
+                    {(() => {
+                      const dup = findPatientByPhone(patients, quickPhone);
+                      if (!dup) return null;
+                      return (
+                        <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-amber-900 truncate">
+                            {language === 'bn'
+                              ? `বিদ্যমান প্রোফাইল: ${dup.name}`
+                              : `Existing: ${dup.name}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsQuickAddOpen(false);
+                              setQuickError('');
+                              if (setSelectedPatientId) setSelectedPatientId(dup.id);
+                              setActiveTab('patients');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {language === 'bn' ? 'প্রোফাইল খুলুন' : 'Open Profile'}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -411,6 +460,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       setPatientError(language === 'bn' ? 'দয়া করে নাম, বয়স এবং ফোন নম্বর প্রদান করুন।' : 'Please provide Name, Age, and Phone.');
       return;
     }
+    const existingByPhone = findPatientByPhone(patients, regPhone);
+    if (existingByPhone) {
+      setAppPatientId(existingByPhone.id);
+      setPatientError(
+        language === 'bn'
+          ? `এই নম্বর (${existingByPhone.phone}) দিয়ে ইতিমধ্যে "${existingByPhone.name}"-এর প্রোফাইল তৈরি আছে। নতুন প্রোফাইল তৈরি না করে সরাসরি প্রোফাইলটি খুলুন।`
+          : `Phone ${existingByPhone.phone} is already registered to "${existingByPhone.name}". Open the existing profile instead.`
+      );
+      return;
+    }
     try {
       const patientData = {
         name: regName.trim(),
@@ -435,9 +494,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
       setRegMedicalConditions([]);
       
       setTimeout(() => setPatientSuccess(''), 4000);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setPatientError(language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!');
+      setPatientError(
+        err?.message || (language === 'bn' ? 'পেশেন্ট রেজিষ্ট্রেশনে সমস্যা হয়েছে!' : 'Error registering patient!')
+      );
     }
   };
 
@@ -1267,6 +1328,29 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
                             onChange={(e) => setRegPhone(e.target.value)}
                             className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-teal-500 transition font-medium text-slate-850"
                           />
+                          {(() => {
+                            const dup = findPatientByPhone(patients, regPhone);
+                            if (!dup) return null;
+                            return (
+                              <div className="mt-2 p-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-bold text-amber-900 truncate">
+                                  {language === 'bn'
+                                    ? `বিদ্যমান প্রোফাইল: ${dup.name}`
+                                    : `Existing: ${dup.name}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (setSelectedPatientId) setSelectedPatientId(dup.id);
+                                    setActiveTab('patients');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  {language === 'bn' ? 'প্রোফাইল খুলুন' : 'Open Profile'}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div>
@@ -2367,6 +2451,215 @@ export const Dashboard: React.FC<DashboardProps> = ({ setActiveTab, setSelectedP
           </div>
         )}
       </div>
+
+      {/* Follow-Up Reminders Queue (Prescription & Scheduled Follow-ups with WhatsApp / SMS) */}
+      {(canManageAppointments || canManagePatients) && (() => {
+        const allFollowUps = buildFollowUpQueue({
+          appointments,
+          prescriptions,
+          patients,
+          todayStr: todayString,
+          windowDays: 14,
+        });
+        const todayCount = allFollowUps.filter((f) => f.bucket === 'today').length;
+        const overdueCount = allFollowUps.filter((f) => f.bucket === 'overdue').length;
+        const upcomingCount = allFollowUps.filter((f) => f.bucket === 'upcoming').length;
+        const visibleFollowUps =
+          followUpFilter === 'all'
+            ? allFollowUps
+            : allFollowUps.filter((f) => f.bucket === followUpFilter);
+
+        return (
+          <div className="glass-card p-6 rounded-3xl border border-white/60">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <CalendarDays className="w-5 h-5 text-teal-600" />
+                  <span>
+                    {language === 'bn'
+                      ? 'ফলো-আপ রিমাইন্ডার তালিকা (WhatsApp / SMS)'
+                      : 'Follow-Up Reminders Queue'}
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {language === 'bn'
+                    ? 'প্রেসক্রিপশন ও নির্ধারিত অ্যাপয়েন্টমেন্ট থেকে আগামী ১৪ দিন ও মেয়াদোত্তীর্ণ ফলো-আপ তালিকা'
+                    : 'Prescription follow-ups and scheduled visits due today, overdue, or within 14 days'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', bn: `সব (${allFollowUps.length})`, en: `All (${allFollowUps.length})` },
+                    { id: 'today', bn: `আজ (${todayCount})`, en: `Today (${todayCount})` },
+                    { id: 'overdue', bn: `বাকি (${overdueCount})`, en: `Overdue (${overdueCount})` },
+                    { id: 'upcoming', bn: `আসছে (${upcomingCount})`, en: `Upcoming (${upcomingCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFollowUpFilter(tab.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap tabular-nums ${
+                      followUpFilter === tab.id
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'bg-white/60 border border-slate-200/70 text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {language === 'bn' ? tab.bn : tab.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visibleFollowUps.length === 0 ? (
+              <div className="text-center py-8 border border-dashed border-slate-200 rounded-2xl bg-white/40 text-xs font-semibold text-slate-400">
+                {language === 'bn'
+                  ? 'এই ফিল্টারে কোনো ফলো-আপ রিমাইন্ডার নেই।'
+                  : 'No follow-up reminders in this view.'}
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                {visibleFollowUps.slice(0, 20).map((item) => {
+                  const formattedTime = item.time ? formatTime12h(item.time) : '';
+                  const reminderMsg = buildFollowUpReminderMessage({
+                    patientName: item.patientName,
+                    date: item.date,
+                    time: formattedTime,
+                    doctorName: item.doctorName,
+                    clinicName: clinicSettings?.clinicName,
+                    reason: item.reason,
+                    language,
+                  });
+                  const waPhone = toWhatsAppPhone(item.patientPhone);
+                  const smsHref = item.patientPhone
+                    ? `sms:${encodeURIComponent(item.patientPhone.trim())}?body=${encodeURIComponent(reminderMsg)}`
+                    : '';
+                  const waHref = waPhone
+                    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(reminderMsg)}`
+                    : '';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                        item.bucket === 'overdue'
+                          ? 'bg-rose-50/50 border-rose-200/70'
+                          : item.bucket === 'today'
+                          ? 'bg-teal-50/60 border-teal-200/80'
+                          : 'bg-white/60 border-slate-200/70'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (setSelectedPatientId && item.patientId) {
+                                setSelectedPatientId(item.patientId);
+                                setActiveTab('patients');
+                              }
+                            }}
+                            className="font-extrabold text-sm text-slate-800 hover:text-blue-600 cursor-pointer truncate"
+                          >
+                            {item.patientName}
+                          </button>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md ${
+                              item.bucket === 'overdue'
+                                ? 'bg-rose-100 text-rose-700'
+                                : item.bucket === 'today'
+                                ? 'bg-teal-100 text-teal-800'
+                                : 'bg-blue-50 text-blue-700'
+                            }`}
+                          >
+                            {item.bucket === 'overdue'
+                              ? (language === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue')
+                              : item.bucket === 'today'
+                              ? (language === 'bn' ? 'আজ' : 'Today')
+                              : (language === 'bn' ? 'আগামী' : 'Upcoming')}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500">
+                            {item.source === 'prescription'
+                              ? (language === 'bn' ? 'প্রেসক্রিপশন' : 'From Rx')
+                              : (language === 'bn' ? 'অ্যাপয়েন্টমেন্ট' : 'Appointment')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+                          <span className="font-bold text-slate-800 inline-flex items-center gap-1">
+                            <CalendarDays className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                            {item.date}{formattedTime ? ` · ${formattedTime}` : ''}
+                          </span>
+                          {item.patientPhone && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                              {item.patientPhone}
+                            </span>
+                          )}
+                          {item.doctorName && <span>{item.doctorName}</span>}
+                        </p>
+                        {item.reason && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">{item.reason}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {waHref && (
+                          <a
+                            href={waHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                        {smsHref && (
+                          <a
+                            href={smsHref}
+                            className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>SMS</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(reminderMsg);
+                              setCopiedFollowUpId(item.id);
+                              setTimeout(() => {
+                                setCopiedFollowUpId((prev) => (prev === item.id ? null : prev));
+                              }, 2000);
+                            } catch {
+                              // Clipboard unavailable in restricted context
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedFollowUpId === item.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>{language === 'bn' ? 'কপি হয়েছে' : 'Copied'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>{language === 'bn' ? 'কপি' : 'Copy'}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Recent Activity Panel */}
       <div className="glass-card p-6 rounded-3xl border border-white/60">
